@@ -129,7 +129,10 @@ bool WaylandClient::window_menubar_visible(i32 window_id) const
     auto it = m_windows.find(window_id);
     if (it == m_windows.end())
         return true;
-    return it->value->menubar_visible;
+    // A frameless window has no titlebar to anchor a menu bar to, and the
+    // SerenityOS frameless mode is used for borderless surfaces (the Eyes
+    // demo, clocks, overlays) where a menu strip would cover the content.
+    return it->value->menubar_visible && !it->value->frameless;
 }
 
 bool WaylandClient::window_uses_menubar_subsurface(i32 window_id) const

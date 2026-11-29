@@ -621,6 +621,9 @@ void WindowServerConnection::set_fullscreen(i32 window_id, bool fullscreen)
 void WindowServerConnection::set_frameless(i32 window_id, bool frameless)
 {
     WaylandClient::the().set_frameless(window_id, frameless);
+    // Frameless also hides the server-rendered menu bar, so re-render the inset
+    // now (zero when frameless, restored when the frame comes back).
+    update_window_menubar(window_id);
 }
 
 void WindowServerConnection::set_maximized(i32 window_id, bool maximized)
