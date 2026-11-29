@@ -40,7 +40,7 @@
     This file belongs to libgui-wayland. A compositor that implements it keeps a
     verbatim copy.
   -->
-  <interface name="serenity_window_manager" version="5">
+  <interface name="serenity_window_manager" version="6">
     <description summary="compositor-side window chrome control">
       Global factory for per-toplevel chrome handles.
     </description>
@@ -181,7 +181,7 @@
     </event>
   </interface>
 
-  <interface name="serenity_toplevel" version="5">
+  <interface name="serenity_toplevel" version="6">
     <description summary="per-toplevel chrome control">
       Compositor-driven chrome for a single toplevel.
     </description>
@@ -262,7 +262,20 @@
       <arg name="frameless" type="int"/>
     </request>
 
-    <event name="menubar_visibility">
+    <request name="set_position" since="6">
+      <description summary="move this toplevel to an absolute content position">
+        Ask the compositor to move the toplevel so its content origin is at
+        (x, y) in output coordinates. This is the arbitrary placement that
+        SerenityOS's Window::move_to() provides; xdg-shell cannot express it,
+        so Serenity applications such as CatDog that roam across the desktop
+        use this request. A compositor may constrain the position to the
+        output layout.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <event name="menubar_visibility" since="1">
       <description summary="show or hide the window's menu bar">
         Ask the client to show (visible != 0) or hide (visible == 0) the
         window's menu bar. The client keeps the bar's own presence: it is only
@@ -271,7 +284,7 @@
       <arg name="visible" type="int"/>
     </event>
 
-    <event name="position">
+    <event name="position" since="1">
       <description summary="the window's position on screen">
         The compositor places the toplevel itself, so this tells the client
         where the window actually is. The client keeps its screen-relative

@@ -141,6 +141,10 @@ private:
         // are placed by the compositor, so a later client set_rect() must not
         // overwrite their real origin.
         bool client_positioned { false };
+        // Frameless Serenity windows (CatDog, Eyes, overlays) may place
+        // themselves with Window::move_to(); forward that through
+        // serenity_toplevel.set_position.
+        bool frameless { false };
         RefPtr<Gfx::Bitmap> bitmap;
         i32 last_serial { -1 };
         // Coalesce configure-driven repaints: at most one resize+paint is in

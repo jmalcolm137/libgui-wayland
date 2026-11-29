@@ -875,6 +875,16 @@ bool WaylandClient::window_has_alpha(i32 window_id) const
     return it != m_windows.end() && it->value->has_alpha;
 }
 
+void WaylandClient::set_window_position(i32 window_id, Gfx::IntPoint position)
+{
+    MutexLocker locker(m_mutex);
+    auto* window_surface = find(window_id);
+    if (!window_surface || window_surface->is_layer || !window_surface->chrome)
+        return;
+    SurfaceLocker surface_locker(window_surface->mutex);
+    m_serenity_shell->set_position(window_surface->chrome, position);
+}
+
 void WaylandClient::set_window_rect(i32 window_id, Gfx::IntSize size)
 {
     MutexLocker locker(m_mutex);

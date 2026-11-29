@@ -376,6 +376,7 @@ void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect cons
         || window_type == static_cast<i32>(WindowServer::WindowType::Tooltip)
         || window_type == static_cast<i32>(WindowServer::WindowType::Menu)
         || window_type == static_cast<i32>(WindowServer::WindowType::Notification);
+    window->frameless = frameless;
 
     // A window created fullscreen starts at the output size; the compositor
     // confirms it with a configure. Serenity's WindowServer sizes such windows
@@ -458,6 +459,13 @@ Messages::WindowServer::SetWindowRectResponse WindowServerConnection::set_window
     }
     // Layer-surface windows (the panel) derive their size from this.
     WaylandClient::the().set_window_rect(window_id, rect.size());
+    // Frameless Serenity windows are usually overlays/desktop pets (CatDog,
+    // Eyes, notification-like bubbles) and are the ones that call move_to().
+    // Normal toplevels remain compositor-placed: xdg-shell has no absolute
+    // positioning request, and applying their stale client-side origin would
+    // undo the compositor's placement.
+    if (w && w->frameless && !w->client_positioned)
+        WaylandClient::the().set_window_position(window_id, rect.location());
     return Messages::WindowServer::SetWindowRectResponse { w ? w->rect : rect };
 }
 
@@ -620,6 +628,8 @@ void WindowServerConnection::set_fullscreen(i32 window_id, bool fullscreen)
 
 void WindowServerConnection::set_frameless(i32 window_id, bool frameless)
 {
+    if (auto* w = window(window_id))
+        w->frameless = frameless;
     WaylandClient::the().set_frameless(window_id, frameless);
     // Frameless also hides the server-rendered menu bar, so re-render the inset
     // now (zero when frameless, restored when the frame comes back).

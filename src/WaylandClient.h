@@ -198,6 +198,9 @@ public:
     // compositor controls the position of layer surfaces; for ordinary xdg
     // toplevels this is a no-op (their size is driven by a configure).
     void set_window_rect(i32 window_id, Gfx::IntSize size);
+    // Ask the compositor to place a toplevel's content at an absolute output
+    // position (Serenity's Window::move_to(); xdg-shell has no such request).
+    void set_window_position(i32 window_id, Gfx::IntPoint position);
 
     // Window state (maps to xdg_toplevel).
     void set_fullscreen(i32 window_id, bool fullscreen);
