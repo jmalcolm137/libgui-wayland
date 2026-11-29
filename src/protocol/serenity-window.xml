@@ -40,7 +40,7 @@
     This file belongs to libgui-wayland. A compositor that implements it keeps a
     verbatim copy.
   -->
-  <interface name="serenity_window_manager" version="4">
+  <interface name="serenity_window_manager" version="5">
     <description summary="compositor-side window chrome control">
       Global factory for per-toplevel chrome handles.
     </description>
@@ -181,7 +181,7 @@
     </event>
   </interface>
 
-  <interface name="serenity_toplevel" version="4">
+  <interface name="serenity_toplevel" version="5">
     <description summary="per-toplevel chrome control">
       Compositor-driven chrome for a single toplevel.
     </description>
@@ -251,6 +251,15 @@
         compositor's own window menu offers the same state; 0 clears it.
       </description>
       <arg name="always_on_top" type="int"/>
+    </request>
+
+    <request name="set_frameless" since="5">
+      <description summary="show or hide the server-side frame">
+        Ask the compositor to drop (frameless != 0) or restore the server-side
+        frame for this toplevel, mirroring SerenityOS Window::set_frameless().
+        A frameless window's content fills the whole window.
+      </description>
+      <arg name="frameless" type="int"/>
     </request>
 
     <event name="menubar_visibility">

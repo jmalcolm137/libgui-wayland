@@ -737,6 +737,8 @@ void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position
 
     // Let the compositor drive this window's chrome (the menu bar).
     window_surface->chrome = m_serenity_shell->create_toplevel(surface, window_mode, launch_origin);
+    if (frameless)
+        m_serenity_shell->set_frameless(window_surface->chrome, true);
 
     // A non-resizable window pins min == max (fullscreen still overrides this).
     if (!resizable) {
@@ -986,6 +988,7 @@ void WaylandClient::set_frameless(i32 window_id, bool frameless)
         window_surface->use_csd = !frameless && (!m_decoration_manager || force_csd);
         window_surface->csd_dirty = true;
         window_surface->composed_valid = false;
+        m_serenity_shell->set_frameless(window_surface->chrome, frameless);
     }
 }
 

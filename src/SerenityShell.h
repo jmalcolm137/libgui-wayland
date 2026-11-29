@@ -90,6 +90,7 @@ public:
     static bool supports_menubar_inset(serenity_toplevel const*);
     void set_menubar_inset(serenity_toplevel*, int inset);
     void set_always_on_top(serenity_toplevel*, bool);
+    void set_frameless(serenity_toplevel*, bool);
     void set_icon(serenity_toplevel*, Gfx::Bitmap const*);
 
     // --- protocol events (called from the listeners in SerenityShell.cpp) ---

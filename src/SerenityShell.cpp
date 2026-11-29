@@ -348,6 +348,15 @@ void SerenityShell::set_always_on_top(serenity_toplevel* toplevel, bool always_o
     wl_display_flush(m_client.m_display);
 }
 
+void SerenityShell::set_frameless(serenity_toplevel* toplevel, bool frameless)
+{
+    MutexLocker locker(m_client.m_mutex);
+    if (!toplevel || wl_proxy_get_version(reinterpret_cast<wl_proxy*>(toplevel)) < 5)
+        return;
+    serenity_toplevel_set_frameless(toplevel, frameless ? 1 : 0);
+    wl_display_flush(m_client.m_display);
+}
+
 void SerenityShell::set_icon(serenity_toplevel* toplevel, Gfx::Bitmap const* bitmap)
 {
     MutexLocker locker(m_client.m_mutex);
