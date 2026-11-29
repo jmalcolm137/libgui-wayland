@@ -273,8 +273,12 @@ void WindowServerConnection::install_menu_callbacks()
     // The compositor places windows itself; adopt its position so the client's
     // screen-relative coordinates (menus, popups, tooltips) match reality.
     WaylandClient::the().serenity_shell().set_toplevel_position_callback(on_server_thread([this](i32 window_id, Gfx::IntPoint position) {
-        if (auto* w = window(window_id))
-            w->rect.set_location(position);
+        if (auto* w = window(window_id)) {
+            if (w->rect.location() != position) {
+                w->rect.set_location(position);
+                async_applet_area_rect_changed(w->rect);
+            }
+        }
     }));
 }
 
@@ -388,13 +392,21 @@ void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect cons
     // area, so a screen-sized placeholder is allocated and thrown away: the Audio
     // applet (the only one that shows an unsized window) allocated three
     // 1280x720 buffers before its 16x16 configure — ~10 MB of memfd.
+    auto screen = WaylandClient::the().outputs().screen_size();
     if (fullscreen || window->rect.size().is_empty()) {
-        auto screen = WaylandClient::the().outputs().screen_size();
         if (!screen.is_empty()) {
             bool const compositor_sized = window_type == static_cast<i32>(WindowServer::WindowType::Applet)
                 || window_type == static_cast<i32>(WindowServer::WindowType::Taskbar);
             window->rect.set_size(compositor_sized ? Gfx::IntSize { 16, 16 } : screen);
         }
+    }
+    if (!screen.is_empty()) {
+        if (window_type == static_cast<i32>(WindowServer::WindowType::Desktop))
+            window->rect.set_location({ 0, 0 });
+        else if (window_type == static_cast<i32>(WindowServer::WindowType::Taskbar))
+            window->rect.set_location({ 0, screen.height() - window->rect.height() });
+        else if (window_type == static_cast<i32>(WindowServer::WindowType::Applet))
+            window->rect.set_location({ screen.width() - window->rect.width(), screen.height() - window->rect.height() });
     }
 
     trace("LibWM: create_window id={} rect={},{},{}x{} fullscreen={} title='{}'", window_id, window->rect.x(), window->rect.y(), window->rect.width(), window->rect.height(), fullscreen, title);
@@ -433,7 +445,8 @@ Messages::WindowServer::DestroyWindowResponse WindowServerConnection::destroy_wi
 
 Messages::WindowServer::SetWindowRectResponse WindowServerConnection::set_window_rect(i32 window_id, Gfx::IntRect const& rect)
 {
-    if (auto* w = window(window_id)) {
+    auto* w = window(window_id);
+    if (w) {
         w->rect.set_size(rect.size());
         // The compositor owns a toplevel's/layer surface's placement. Serenity's
         // client still calls set_rect() (and reports its own idea of the origin),
@@ -445,7 +458,7 @@ Messages::WindowServer::SetWindowRectResponse WindowServerConnection::set_window
     }
     // Layer-surface windows (the panel) derive their size from this.
     WaylandClient::the().set_window_rect(window_id, rect.size());
-    return Messages::WindowServer::SetWindowRectResponse { rect };
+    return Messages::WindowServer::SetWindowRectResponse { w ? w->rect : rect };
 }
 
 Messages::WindowServer::GetWindowRectResponse WindowServerConnection::get_window_rect(i32 window_id)
@@ -491,8 +504,10 @@ Messages::WindowServer::IsWindowModifiedResponse WindowServerConnection::is_wind
     return Messages::WindowServer::IsWindowModifiedResponse { false };
 }
 
-Messages::WindowServer::GetAppletRectOnScreenResponse WindowServerConnection::get_applet_rect_on_screen(i32)
+Messages::WindowServer::GetAppletRectOnScreenResponse WindowServerConnection::get_applet_rect_on_screen(i32 window_id)
 {
+    if (auto* w = window(window_id))
+        return Messages::WindowServer::GetAppletRectOnScreenResponse { w->rect };
     return Messages::WindowServer::GetAppletRectOnScreenResponse { Gfx::IntRect {} };
 }
 
