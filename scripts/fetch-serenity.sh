@@ -14,8 +14,8 @@ set -euo pipefail
 SERENITY_REMOTE="${SERENITY_REMOTE:-https://github.com/jmalcolm137/serenity.git}"
 # Pinned so the patch series in this repo is reproducible (see patches/README.md).
 #
-# Advanced 2026-11-25: rebased the fork's `fixes` branch onto upstream
-# 835d22663febc14427577fc91468c1e4c1fcc914 (the latest SerenityOS master at the
+# Advanced 2026-11-28: rebased the fork's `fixes` branch onto upstream
+# b673cdcf8e71aefb8f68563c600222cb4d0d8dda (the latest SerenityOS master at the
 # time). The pin is the commit before the branch's blue-grid wallpaper commit:
 # the wallpaper is an SDE asset, added by the SDE's own patch series. Pinning at
 # the wallpaper commit would make that patch fail because the file already
@@ -24,8 +24,8 @@ SERENITY_REMOTE="${SERENITY_REMOTE:-https://github.com/jmalcolm137/serenity.git}
 # The fork's `fixes` branch sits on SERENITY_UPSTREAM_BASE below; rebasing it onto
 # a newer upstream is a `git rebase` of real commits, and the pin moves to the
 # same point on the rebased branch (one commit before the wallpaper).
-SERENITY_UPSTREAM_BASE="835d22663febc14427577fc91468c1e4c1fcc914"
-SERENITY_REVISION="${SERENITY_REVISION:-584ceca57dbaca5f3b304915c6b449a69100ba78}"
+SERENITY_UPSTREAM_BASE="b673cdcf8e71aefb8f68563c600222cb4d0d8dda"
+SERENITY_REVISION="${SERENITY_REVISION:-cd727267b23cd0630e8f7bc5b73321ac598e06ed}"
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SERENITY_SRC="${SERENITY_SRC:-$PROJECT_ROOT/serenity}"
