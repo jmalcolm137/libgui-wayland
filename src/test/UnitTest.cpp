@@ -18,10 +18,12 @@
 #include <AK/Format.h>
 #include <Kernel/API/KeyCode.h>
 #include <LibConfig/Client.h>
+#include <LibConfig/Listener.h>
 #include <LibCore/ConfigFile.h>
 #include <LibCore/Directory.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/Painter.h>
 #include <LibMain/Main.h>
@@ -333,6 +335,34 @@ void test_config_server_portal()
 
     client.remove_group_entry("TestDomain"sv, "Window"sv);
     check(client.list_config_groups("TestDomain"sv).is_empty(), "Config portal removes group entry"sv);
+
+    // Another process (TerminalSettings, a second app) writes the same domain.
+    // Each process has its own in-process ConfigServer, so the server watches the
+    // INI on disk and must deliver the change to this process's config listener
+    // (Terminal's opacity, font and scrollbar updates depend on it).
+    struct WatchListener final : Config::Listener {
+        Optional<i32> opacity;
+        void config_i32_did_change(StringView domain, StringView group, StringView key, i32 value) override
+        {
+            if (domain == "WatchDomain"sv && group == "Window"sv && key == "Opacity"sv)
+                opacity = value;
+        }
+    } listener;
+
+    auto watch_path = LibWM::ConfigServerConnection::domain_file_path("WatchDomain");
+    if (auto file = Core::File::open(watch_path, Core::File::OpenMode::Write); !file.is_error())
+        (void)file.value()->write_until_depleted("[Window]\nOpacity=200\n"sv);
+
+    Config::monitor_domain("WatchDomain"sv);
+    check(client.read_i32_value("WatchDomain"sv, "Window"sv, "Opacity"sv) == 200, "Config portal loads watched i32 from disk"sv);
+
+    if (auto file = Core::File::open(watch_path, Core::File::OpenMode::Write); !file.is_error())
+        (void)file.value()->write_until_depleted("[Window]\nOpacity=40\n"sv);
+
+    auto quit_timer = Core::Timer::create_single_shot(1000, [] { Core::EventLoop::current().quit(0); });
+    quit_timer->start();
+    loop.exec();
+    check(listener.opacity == 40, "Config portal notifies a listener when another process rewrites the domain file"sv);
 }
 
 void test_surface_local_point()

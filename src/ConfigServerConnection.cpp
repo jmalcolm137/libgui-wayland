@@ -11,6 +11,8 @@
 #include <LibCore/ConfigFile.h>
 #include <LibCore/Directory.h>
 #include <LibCore/File.h>
+#include <LibCore/FileWatcher.h>
+#include <LibCore/Timer.h>
 
 namespace LibWM {
 
@@ -41,7 +43,170 @@ ConfigServerConnection::GroupMap& ConfigServerConnection::domain(ByteString cons
         m_loaded_domains.set(name);
         load_domain_from_disk(name, groups);
     }
+    ensure_watching_config_directory();
     return groups;
+}
+
+void ConfigServerConnection::ensure_watching_config_directory()
+{
+    if (m_watching_config_directory)
+        return;
+    m_watching_config_directory = true;
+
+    auto directory_path = config_directory();
+    if (Core::Directory::create(directory_path, Core::Directory::CreateDirectories::Yes).is_error())
+        return;
+
+    auto watcher_or_error = Core::FileWatcher::create(Core::FileWatcherFlags::Nonblock);
+    if (watcher_or_error.is_error()) {
+        dbgln("LibWM: cannot watch the config directory: {}", watcher_or_error.error());
+        return;
+    }
+    m_file_watcher = watcher_or_error.release_value();
+    m_file_watcher->on_change = [this](Core::FileWatcherEvent const& event) {
+        if (event.type == Core::FileWatcherEvent::Type::Invalid)
+            return;
+        auto name = LexicalPath(event.event_path).basename();
+        if (!name.ends_with(".ini"sv))
+            return;
+        auto domain_name = name.substring_view(0, name.length() - 4).to_byte_string();
+        if (!m_loaded_domains.contains(domain_name) && !m_monitored_domains.contains(domain_name))
+            return;
+
+        // An INI write can produce several inotify events (truncate, write,
+        // close). Coalesce them so the domain is not reloaded from a half-written
+        // file and listeners do not see a transient removal of every key.
+        m_pending_reloads.set(domain_name);
+        if (!m_reload_timer) {
+            m_reload_timer = Core::Timer::create_single_shot(50, [this] {
+                auto pending = move(m_pending_reloads);
+                m_pending_reloads.clear();
+                for (auto const& pending_domain : pending)
+                    reload_domain_from_disk(pending_domain);
+            });
+        }
+        if (m_reload_timer->is_active())
+            m_reload_timer->restart();
+        else
+            m_reload_timer->start();
+    };
+
+    auto const mask = Core::FileWatcherEvent::Type::ContentModified
+        | Core::FileWatcherEvent::Type::ChildCreated
+        | Core::FileWatcherEvent::Type::ChildDeleted
+        | Core::FileWatcherEvent::Type::MetadataModified;
+    if (auto result = m_file_watcher->add_watch(directory_path, mask); result.is_error())
+        dbgln("LibWM: cannot watch '{}': {}", directory_path, result.error());
+}
+
+void ConfigServerConnection::reload_domain_from_disk(ByteString const& domain_name)
+{
+    auto domain_it = m_domains.find(domain_name);
+    if (domain_it == m_domains.end())
+        return;
+
+    auto config_or_error = Core::ConfigFile::open(domain_file_path(domain_name), Core::ConfigFile::AllowWriting::No);
+    if (config_or_error.is_error())
+        return;
+    auto& config = *config_or_error.value();
+    auto& groups = domain_it->value;
+    bool const notify = m_monitored_domains.contains(domain_name);
+
+    for (auto const& group_name : config.groups()) {
+        auto group_it = groups.find(group_name);
+        if (group_it == groups.end()) {
+            auto& new_group = groups.ensure(group_name);
+            for (auto const& key : config.keys(group_name)) {
+                auto new_value = config.read_entry(group_name, key);
+                new_group.set(key, Value { Value::Type::String, new_value, 0, false, true });
+                if (notify)
+                    async_notify_changed_string_value(domain_name, group_name, key, new_value);
+            }
+            if (notify)
+                async_notify_added_group(domain_name, group_name);
+            continue;
+        }
+
+        auto& group = group_it->value;
+        Vector<ByteString> removed_keys;
+        for (auto const& key_entry : group) {
+            if (!config.has_key(group_name, key_entry.key))
+                removed_keys.append(key_entry.key);
+        }
+        for (auto const& key : removed_keys) {
+            group.remove(key);
+            if (notify)
+                async_notify_removed_key(domain_name, group_name, key);
+        }
+
+        for (auto const& key : config.keys(group_name)) {
+            auto new_text = config.read_entry(group_name, key);
+            auto key_it = group.find(key);
+            if (key_it == group.end()) {
+                group.set(key, Value { Value::Type::String, new_text, 0, false, true });
+                if (notify)
+                    async_notify_changed_string_value(domain_name, group_name, key, new_text);
+                continue;
+            }
+
+            auto& value = key_it->value;
+            switch (value.type) {
+            case Value::Type::I32: {
+                auto parsed = new_text.to_number<i32>();
+                if (parsed.has_value() && *parsed != static_cast<i32>(value.integer)) {
+                    value.integer = *parsed;
+                    value.from_disk = false;
+                    if (notify)
+                        async_notify_changed_i32_value(domain_name, group_name, key, *parsed);
+                }
+                break;
+            }
+            case Value::Type::U32: {
+                auto parsed = new_text.to_number<u32>();
+                if (parsed.has_value() && *parsed != static_cast<u32>(value.integer)) {
+                    value.integer = *parsed;
+                    value.from_disk = false;
+                    if (notify)
+                        async_notify_changed_u32_value(domain_name, group_name, key, *parsed);
+                }
+                break;
+            }
+            case Value::Type::Bool: {
+                Optional<bool> parsed;
+                if (new_text.equals_ignoring_ascii_case("true"sv) || new_text == "1"sv)
+                    parsed = true;
+                else if (new_text.equals_ignoring_ascii_case("false"sv) || new_text == "0"sv)
+                    parsed = false;
+                if (parsed.has_value() && *parsed != value.boolean) {
+                    value.boolean = *parsed;
+                    value.from_disk = false;
+                    if (notify)
+                        async_notify_changed_bool_value(domain_name, group_name, key, *parsed);
+                }
+                break;
+            }
+            case Value::Type::String:
+                if (value.string != new_text) {
+                    value.string = new_text;
+                    value.from_disk = false;
+                    if (notify)
+                        async_notify_changed_string_value(domain_name, group_name, key, new_text);
+                }
+                break;
+            }
+        }
+    }
+
+    Vector<ByteString> removed_groups;
+    for (auto const& group_entry : groups) {
+        if (!config.has_group(group_entry.key))
+            removed_groups.append(group_entry.key);
+    }
+    for (auto const& group_name : removed_groups) {
+        groups.remove(group_name);
+        if (notify)
+            async_notify_removed_group(domain_name, group_name);
+    }
 }
 
 void ConfigServerConnection::load_domain_from_disk(ByteString const& domain_name, GroupMap& groups)
@@ -157,8 +322,16 @@ Messages::ConfigServer::ReadI32ValueResponse ConfigServerConnection::read_i32_va
     if (auto* value = find_value(domain_name, group_name, key)) {
         if (value->type == Value::Type::I32)
             return Messages::ConfigServer::ReadI32ValueResponse(Optional<i32> { static_cast<i32>(value->integer) });
-        if (value->from_disk)
-            return Messages::ConfigServer::ReadI32ValueResponse(value->string.to_number<i32>());
+        if (value->from_disk) {
+            if (auto parsed = value->string.to_number<i32>(); parsed.has_value()) {
+                // Remember how this entry is used: a later external write is
+                // delivered as an i32 notification, not as a string one.
+                value->type = Value::Type::I32;
+                value->integer = *parsed;
+                value->from_disk = false;
+                return Messages::ConfigServer::ReadI32ValueResponse(parsed);
+            }
+        }
     }
     return Messages::ConfigServer::ReadI32ValueResponse(Optional<i32> {});
 }
@@ -168,8 +341,14 @@ Messages::ConfigServer::ReadU32ValueResponse ConfigServerConnection::read_u32_va
     if (auto* value = find_value(domain_name, group_name, key)) {
         if (value->type == Value::Type::U32)
             return Messages::ConfigServer::ReadU32ValueResponse(Optional<u32> { static_cast<u32>(value->integer) });
-        if (value->from_disk)
-            return Messages::ConfigServer::ReadU32ValueResponse(value->string.to_number<u32>());
+        if (value->from_disk) {
+            if (auto parsed = value->string.to_number<u32>(); parsed.has_value()) {
+                value->type = Value::Type::U32;
+                value->integer = *parsed;
+                value->from_disk = false;
+                return Messages::ConfigServer::ReadU32ValueResponse(parsed);
+            }
+        }
     }
     return Messages::ConfigServer::ReadU32ValueResponse(Optional<u32> {});
 }
@@ -180,10 +359,17 @@ Messages::ConfigServer::ReadBoolValueResponse ConfigServerConnection::read_bool_
         if (value->type == Value::Type::Bool)
             return Messages::ConfigServer::ReadBoolValueResponse(Optional<bool> { value->boolean });
         if (value->from_disk) {
+            Optional<bool> parsed;
             if (value->string.equals_ignoring_ascii_case("true"sv) || value->string == "1"sv)
-                return Messages::ConfigServer::ReadBoolValueResponse(Optional<bool> { true });
-            if (value->string.equals_ignoring_ascii_case("false"sv) || value->string == "0"sv)
-                return Messages::ConfigServer::ReadBoolValueResponse(Optional<bool> { false });
+                parsed = true;
+            else if (value->string.equals_ignoring_ascii_case("false"sv) || value->string == "0"sv)
+                parsed = false;
+            if (parsed.has_value()) {
+                value->type = Value::Type::Bool;
+                value->boolean = *parsed;
+                value->from_disk = false;
+                return Messages::ConfigServer::ReadBoolValueResponse(parsed);
+            }
         }
     }
     return Messages::ConfigServer::ReadBoolValueResponse(Optional<bool> {});

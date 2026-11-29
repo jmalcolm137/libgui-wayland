@@ -10,7 +10,9 @@
 #include <AK/HashTable.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/NonnullRefPtr.h>
+#include <LibCore/FileWatcher.h>
 #include <LibCore/Socket.h>
+#include <LibCore/Timer.h>
 #include <LibIPC/Connection.h>
 #include <ConfigServer/ConfigClientEndpoint.h>
 #include <ConfigServer/ConfigServerEndpoint.h>
@@ -66,6 +68,14 @@ private:
     Value* find_value(ByteString const& domain_name, ByteString const& group_name, ByteString const& key);
     void store(ByteString const& domain_name, ByteString const& group_name, ByteString const& key, Value value);
 
+    // Each application has its own in-process ConfigServer (there is no shared
+    // ConfigServer service in the session). Another process, such as a
+    // settings application, writes the same <domain>.ini; watch the directory
+    // and reload so this process's Config listeners see the change, as they
+    // would with SerenityOS's shared ConfigServer.
+    void ensure_watching_config_directory();
+    void reload_domain_from_disk(ByteString const& domain_name);
+
     void enable_permissive_mode() override { }
     void pledge_domains(Vector<ByteString> const& domains) override;
     void monitor_domain(ByteString const& domain_name) override;
@@ -87,6 +97,10 @@ private:
     HashTable<ByteString> m_loaded_domains;
     HashTable<ByteString> m_pledged_domains;
     HashTable<ByteString> m_monitored_domains;
+    RefPtr<Core::FileWatcher> m_file_watcher;
+    RefPtr<Core::Timer> m_reload_timer;
+    HashTable<ByteString> m_pending_reloads;
+    bool m_watching_config_directory { false };
 };
 
 }
