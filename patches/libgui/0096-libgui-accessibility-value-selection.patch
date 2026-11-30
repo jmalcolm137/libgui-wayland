@@ -1,0 +1,398 @@
+LibGUI/LibAccessibility: expose Value and Selection, fix widget roles
+
+class_name() returns the unqualified C++ name ("Button", "Label", ...), but the
+role table compared "GUI::Button", so every widget fell back to Panel. Use the
+names LibGUI actually returns; this also makes sliders and progress bars
+discoverable.
+
+Add the AT-SPI Value interface for sliders, scroll bars and progress bars
+(GetCurrentValue, GetMaximumValue, GetMinimumValue, GetMinimumIncrement,
+SetCurrentValue), and Selection for tab widgets (selected child, SelectChild,
+IsChildSelected, ClearSelection). List and table selection need model-backed
+child nodes that the snapshot does not materialize yet.
+
+diff --git a/Userland/Libraries/LibAccessibility/Server.h b/Userland/Libraries/LibAccessibility/Server.h
+--- a/Userland/Libraries/LibAccessibility/Server.h
++++ b/Userland/Libraries/LibAccessibility/Server.h
+@@ -72,6 +72,20 @@
+     // server's event-loop thread, which is the application's GUI thread.
+     String action_name;
+     Function<void()> action;
++    // Value (sliders, scroll bars, progress bars). The range is in the widget's
++    // own units; AT-SPI consumers scale it themselves.
++    bool has_value { false };
++    double value { 0 };
++    double minimum { 0 };
++    double maximum { 0 };
++    double minimum_increment { 0 };
++    Function<void(double)> set_value;
++    // Selection (a tab widget today; list/table rows need model-backed child
++    // nodes, which the snapshot does not materialize yet).
++    bool is_selection { false };
++    Vector<int> selected_children;
++    Function<void(int)> select_child;
++    Function<void()> clear_selection;
+     // Text/EditableText. `is_text` is separate from a non-empty string so an
+     // empty text editor still exposes the interface.
+     bool is_text { false };
+diff --git a/Userland/Libraries/LibAccessibility/Linux/DBusServer.h b/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
+--- a/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
++++ b/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
+@@ -65,6 +65,20 @@
+     static int handle_action_get_action_description(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_action_get_key_binding(sd_bus_message*, void*, sd_bus_error*);
+ 
++    static int handle_value_get_current_value(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_value_get_maximum_value(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_value_get_minimum_value(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_value_get_minimum_increment(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_value_set_current_value(sd_bus_message*, void*, sd_bus_error*);
++
++    static int handle_selection_get_n_selected_children(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_get_selected_child(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_select_child(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_deselect_child(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_select_all(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_clear(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_selection_is_child_selected(sd_bus_message*, void*, sd_bus_error*);
++
+     static int handle_text_get_text(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_text_get_string_at_offset(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_text_get_character_count(sd_bus_message*, void*, sd_bus_error*);
+diff --git a/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp b/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
+--- a/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
++++ b/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
+@@ -92,6 +92,37 @@
+       <arg name="properties" type="a{sv}"/>
+     </signal>
+   </interface>
++  <interface name="org.a11y.atspi.Value">
++    <method name="GetCurrentValue"><arg direction="out" type="d"/></method>
++    <method name="GetMaximumValue"><arg direction="out" type="d"/></method>
++    <method name="GetMinimumValue"><arg direction="out" type="d"/></method>
++    <method name="GetMinimumIncrement"><arg direction="out" type="d"/></method>
++    <method name="SetCurrentValue">
++      <arg direction="in" name="value" type="d"/>
++      <arg direction="out" type="b"/>
++    </method>
++  </interface>
++  <interface name="org.a11y.atspi.Selection">
++    <method name="GetNSelectedChildren"><arg direction="out" type="i"/></method>
++    <method name="GetSelectedChild">
++      <arg direction="in" name="selected_child_index" type="i"/>
++      <arg direction="out" type="(so)"/>
++    </method>
++    <method name="SelectChild">
++      <arg direction="in" name="child_index" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="DeselectChild">
++      <arg direction="in" name="child_index" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="SelectAll"><arg direction="out" type="b"/></method>
++    <method name="ClearSelection"><arg direction="out" type="b"/></method>
++    <method name="IsChildSelected">
++      <arg direction="in" name="child_index" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++  </interface>
+   <interface name="org.a11y.atspi.Text">
+     <method name="GetText">
+       <arg direction="in" name="startOffset" type="i"/>
+@@ -306,6 +337,30 @@
+     (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Component", component_vtable, nullptr, this);
+     (void)sd_bus_add_object_vtable(m_bus, nullptr, root_path, "org.a11y.atspi.Action", action_vtable, this);
+     (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Action", action_vtable, nullptr, this);
++    static sd_bus_vtable const value_vtable[] = {
++        SD_BUS_VTABLE_START(0),
++        SD_BUS_METHOD("GetCurrentValue", "", "d", handle_value_get_current_value, 0),
++        SD_BUS_METHOD("GetMaximumValue", "", "d", handle_value_get_maximum_value, 0),
++        SD_BUS_METHOD("GetMinimumValue", "", "d", handle_value_get_minimum_value, 0),
++        SD_BUS_METHOD("GetMinimumIncrement", "", "d", handle_value_get_minimum_increment, 0),
++        SD_BUS_METHOD("SetCurrentValue", "d", "b", handle_value_set_current_value, 0),
++        SD_BUS_VTABLE_END
++    };
++    (void)sd_bus_add_object_vtable(m_bus, nullptr, root_path, "org.a11y.atspi.Value", value_vtable, this);
++    (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Value", value_vtable, nullptr, this);
++    static sd_bus_vtable const selection_vtable[] = {
++        SD_BUS_VTABLE_START(0),
++        SD_BUS_METHOD("GetNSelectedChildren", "", "i", handle_selection_get_n_selected_children, 0),
++        SD_BUS_METHOD("GetSelectedChild", "i", "(so)", handle_selection_get_selected_child, 0),
++        SD_BUS_METHOD("SelectChild", "i", "b", handle_selection_select_child, 0),
++        SD_BUS_METHOD("DeselectChild", "i", "b", handle_selection_deselect_child, 0),
++        SD_BUS_METHOD("SelectAll", "", "b", handle_selection_select_all, 0),
++        SD_BUS_METHOD("ClearSelection", "", "b", handle_selection_clear, 0),
++        SD_BUS_METHOD("IsChildSelected", "i", "b", handle_selection_is_child_selected, 0),
++        SD_BUS_VTABLE_END
++    };
++    (void)sd_bus_add_object_vtable(m_bus, nullptr, root_path, "org.a11y.atspi.Selection", selection_vtable, this);
++    (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Selection", selection_vtable, nullptr, this);
+ 
+     static sd_bus_vtable const text_vtable[] = {
+         SD_BUS_VTABLE_START(0),
+@@ -618,6 +673,10 @@
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Component");
+     if (result >= 0 && node->source && !node->source->action_name.is_empty())
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Action");
++    if (result >= 0 && node->source && node->source->has_value)
++        result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Value");
++    if (result >= 0 && node->source && node->source->is_selection)
++        result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Selection");
+     if (result >= 0 && node->source && node->source->is_text)
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Text");
+     if (result >= 0 && node->source && node->source->editable)
+@@ -800,6 +859,144 @@
+     return sd_bus_reply_method_return(message, "s", "");
+ }
+ 
++int DBusServer::handle_value_get_current_value(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->has_value)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "d", node->source->value);
++}
++
++int DBusServer::handle_value_get_maximum_value(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->has_value)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "d", node->source->maximum);
++}
++
++int DBusServer::handle_value_get_minimum_value(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->has_value)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "d", node->source->minimum);
++}
++
++int DBusServer::handle_value_get_minimum_increment(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->has_value)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "d", node->source->minimum_increment);
++}
++
++int DBusServer::handle_value_set_current_value(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->has_value)
++        return reply_node_error(message);
++    double value = 0;
++    if (sd_bus_message_read(message, "d", &value) < 0)
++        return -EINVAL;
++    if (node->source->set_value)
++        node->source->set_value(value);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_selection_get_n_selected_children(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "i", static_cast<int>(node->source->selected_children.size()));
++}
++
++int DBusServer::handle_selection_get_selected_child(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto& server = *static_cast<DBusServer*>(data);
++    auto snapshot = server.flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    int selected_index = 0;
++    if (sd_bus_message_read(message, "i", &selected_index) < 0)
++        return -EINVAL;
++    char const* path = "/org/a11y/atspi/null";
++    if (selected_index >= 0 && selected_index < static_cast<int>(node->source->selected_children.size())) {
++        int const child = node->source->selected_children[selected_index];
++        if (child >= 0 && child < static_cast<int>(node->children.size()))
++            path = snapshot.nodes[node->children[child]].path.characters();
++    }
++    return sd_bus_reply_method_return(message, "(so)", server.m_bus_name.characters(), path);
++}
++
++int DBusServer::handle_selection_select_child(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    int child = 0;
++    if (sd_bus_message_read(message, "i", &child) < 0)
++        return -EINVAL;
++    if (!node->source->select_child)
++        return sd_bus_reply_method_return(message, "b", 0);
++    node->source->select_child(child);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_selection_deselect_child(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    int child = 0;
++    if (sd_bus_message_read(message, "i", &child) < 0)
++        return -EINVAL;
++    return sd_bus_reply_method_return(message, "b", 0);
++}
++
++int DBusServer::handle_selection_select_all(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "b", 0);
++}
++
++int DBusServer::handle_selection_clear(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    if (!node->source->clear_selection)
++        return sd_bus_reply_method_return(message, "b", 0);
++    node->source->clear_selection();
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_selection_is_child_selected(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_selection)
++        return reply_node_error(message);
++    int child = 0;
++    if (sd_bus_message_read(message, "i", &child) < 0)
++        return -EINVAL;
++    return sd_bus_reply_method_return(message, "b", node->source->selected_children.contains_slow(child) ? 1 : 0);
++}
++
+ static StringView node_text(DBusServer::FlatNode const* node)
+ {
+     if (!node || !node->source)
+diff --git a/Userland/Libraries/LibGUI/AccessibilityServer.cpp b/Userland/Libraries/LibGUI/AccessibilityServer.cpp
+--- a/Userland/Libraries/LibGUI/AccessibilityServer.cpp
++++ b/Userland/Libraries/LibGUI/AccessibilityServer.cpp
+@@ -8,9 +8,12 @@
+ 
+ #include <LibAccessibility/Server.h>
+ #include <LibGUI/AbstractButton.h>
++#include <LibGUI/AbstractSlider.h>
+ #include <LibGUI/Application.h>
+ #include <LibGUI/Button.h>
+ #include <LibGUI/Label.h>
++#include <LibGUI/Progressbar.h>
++#include <LibGUI/TabWidget.h>
+ #include <LibGUI/TextEditor.h>
+ #include <LibGUI/Window.h>
+ #include <LibGUI/Widget.h>
+@@ -22,35 +25,35 @@
+ static Accessibility::Role role_for(Widget const& widget)
+ {
+     auto const& name = widget.class_name();
+-    if (name == "GUI::Button")
++    if (name == "Button")
+         return Accessibility::Role::PushButton;
+-    if (name == "GUI::CheckBox")
++    if (name == "CheckBox")
+         return Accessibility::Role::CheckBox;
+-    if (name == "GUI::RadioButton")
++    if (name == "RadioButton")
+         return Accessibility::Role::RadioButton;
+-    if (name == "GUI::Label")
++    if (name == "Label")
+         return Accessibility::Role::Label;
+-    if (name == "GUI::TextEditor")
++    if (name == "TextEditor")
+         return Accessibility::Role::Text;
+-    if (name == "GUI::TextBox" || name == "GUI::PasswordBox")
++    if (name == "TextBox" || name == "PasswordBox")
+         return Accessibility::Role::Entry;
+-    if (name == "GUI::ComboBox")
++    if (name == "ComboBox")
+         return Accessibility::Role::ComboBox;
+-    if (name == "GUI::Slider")
++    if (name == "Slider")
+         return Accessibility::Role::Slider;
+-    if (name == "GUI::ScrollBar")
++    if (name == "Scrollbar")
+         return Accessibility::Role::ScrollBar;
+-    if (name == "GUI::ListView")
++    if (name == "ListView")
+         return Accessibility::Role::List;
+-    if (name == "GUI::TreeView")
++    if (name == "TreeView")
+         return Accessibility::Role::Tree;
+-    if (name == "GUI::TableView")
++    if (name == "TableView")
+         return Accessibility::Role::Table;
+-    if (name == "GUI::TabWidget")
++    if (name == "TabWidget")
+         return Accessibility::Role::PageTabList;
+-    if (name == "GUI::GroupBox" || name == "GUI::Frame")
++    if (name == "GroupBox" || name == "Frame")
+         return Accessibility::Role::Panel;
+-    if (name == "GUI::ProgressBar")
++    if (name == "Progressbar")
+         return Accessibility::Role::ProgressBar;
+     return Accessibility::Role::Panel;
+ }
+@@ -84,6 +87,41 @@
+     if (widget.is_focused())
+         node.states |= Accessibility::StateFocused;
+ 
++    if (is<TabWidget>(widget)) {
++        auto& tabs = static_cast<TabWidget&>(widget);
++        node.is_selection = true;
++        if (auto index = tabs.active_tab_index(); index.has_value())
++            node.selected_children.append(static_cast<int>(*index));
++        node.select_child = [&tabs](int index) {
++            tabs.set_tab_index(index);
++        };
++        node.clear_selection = [&tabs] {
++            tabs.set_active_widget(nullptr);
++        };
++    }
++
++    if (is<AbstractSlider>(widget)) {
++        auto& slider = static_cast<AbstractSlider&>(widget);
++        node.has_value = true;
++        node.value = slider.value();
++        node.minimum = slider.min();
++        node.maximum = slider.max();
++        node.minimum_increment = slider.step();
++        node.set_value = [&slider](double value) {
++            slider.set_value(static_cast<int>(value));
++        };
++    } else if (is<Progressbar>(widget)) {
++        auto& progress = static_cast<Progressbar&>(widget);
++        node.has_value = true;
++        node.value = progress.value();
++        node.minimum = progress.min();
++        node.maximum = progress.max();
++        node.minimum_increment = 1;
++        node.set_value = [&progress](double value) {
++            progress.set_value(static_cast<int>(value));
++        };
++    }
++
+     if (is<Button>(widget)) {
+         auto& button = static_cast<Button&>(widget);
+         node.action_name = MUST(String::from_utf8("click"sv));
