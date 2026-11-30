@@ -364,7 +364,7 @@ void WindowServerConnection::present(Window& window)
         window.id, window.bitmap->width(), window.bitmap->height(), window.last_serial, window.bitmap->has_alpha_channel());
 }
 
-void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect const& rect, bool, bool has_alpha_channel, bool, bool, bool resizable, bool fullscreen, bool frameless, bool, float alpha_hit_threshold, Gfx::IntSize, Gfx::IntSize, Gfx::IntSize minimum_size, Optional<Gfx::IntSize> const&, i32 window_type, i32 window_mode, ByteString const& title, i32 parent_window_id, Gfx::IntRect const& launch_origin_rect)
+void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect const& rect, bool auto_position, bool has_alpha_channel, bool, bool, bool resizable, bool fullscreen, bool frameless, bool, float alpha_hit_threshold, Gfx::IntSize, Gfx::IntSize, Gfx::IntSize minimum_size, Optional<Gfx::IntSize> const&, i32 window_type, i32 window_mode, ByteString const& title, i32 parent_window_id, Gfx::IntRect const& launch_origin_rect)
 {
     auto window = make<Window>();
     window->id = window_id;
@@ -377,6 +377,10 @@ void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect cons
         || window_type == static_cast<i32>(WindowServer::WindowType::Menu)
         || window_type == static_cast<i32>(WindowServer::WindowType::Notification);
     window->frameless = frameless;
+    // LibGUI passes auto_position=false once the app called move_to() (the
+    // speech bubble positions itself before show()). Frameless overlays such as
+    // CatDog never moved, so they keep the compositor's SerenityOS placement.
+    window->self_positioned = frameless && !auto_position;
 
     // A window created fullscreen starts at the output size; the compositor
     // confirms it with a configure. Serenity's WindowServer sizes such windows
@@ -414,7 +418,7 @@ void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect cons
     m_windows.append(move(window));
 
     auto& created_window = *m_windows.last();
-    WaylandClient::the().create_window(window_id, created_window.rect.location(), created_window.rect.size(), title, has_alpha_channel, resizable, frameless, window_type, window_mode, parent_window_id, launch_origin_rect);
+    WaylandClient::the().create_window(window_id, created_window.rect.location(), created_window.rect.size(), title, has_alpha_channel, resizable, frameless, created_window.self_positioned, window_type, window_mode, parent_window_id, launch_origin_rect);
     if (!minimum_size.is_empty())
         WaylandClient::the().set_minimum_size(window_id, minimum_size);
     if (alpha_hit_threshold > 0.0f)
@@ -453,8 +457,9 @@ Messages::WindowServer::SetWindowRectResponse WindowServerConnection::set_window
         // client still calls set_rect() (and reports its own idea of the origin),
         // but adopting that here would undo the position the compositor reported
         // and make screen-relative coordinates (ComboBox popups, menus, tooltips)
-        // fall back to window-local ones. Only client-positioned popups follow it.
-        if (w->client_positioned)
+        // fall back to window-local ones. Client-positioned popups and frameless
+        // overlays that place themselves follow it.
+        if (w->client_positioned || w->self_positioned)
             w->rect.set_location(rect.location());
     }
     // Layer-surface windows (the panel) derive their size from this.

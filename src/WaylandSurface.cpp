@@ -529,7 +529,7 @@ void WaylandClient::add_window_damage(i32 window_id, Vector<Gfx::IntRect> const&
 
 // --- window lifecycle & presentation ------------------------------------------
 
-void WaylandClient::create_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, i32 window_type, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin)
+void WaylandClient::create_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, bool self_positioned, i32 window_type, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin)
 {
     MutexLocker locker(m_mutex);
     if (!m_compositor || !m_wm_base)
@@ -544,7 +544,7 @@ void WaylandClient::create_window(i32 window_id, Gfx::IntPoint position, Gfx::In
         create_overlay_window(window_id, window_type, position, size, title, has_alpha, resizable);
         return;
     }
-    create_toplevel_window(window_id, position, size, title, has_alpha, resizable, frameless, window_mode, parent_window_id, launch_origin);
+    create_toplevel_window(window_id, position, size, title, has_alpha, resizable, frameless, self_positioned, window_mode, parent_window_id, launch_origin);
 }
 
 // The Taskbar, Desktop and applets: anchored layer-shell surfaces whose size and
@@ -694,7 +694,7 @@ void WaylandClient::create_overlay_window(i32 window_id, i32 window_type, Gfx::I
 
 // An ordinary xdg_toplevel (window, dialog, ...): title, app_id, transient
 // parent, decorations and HiDPI objects.
-void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin)
+void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, bool self_positioned, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin)
 {
     auto* surface = wl_compositor_create_surface(m_compositor);
     auto* xdg_surface_object = xdg_wm_base_get_xdg_surface(m_wm_base, surface);
@@ -739,6 +739,11 @@ void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position
     window_surface->chrome = m_serenity_shell->create_toplevel(surface, window_mode, launch_origin);
     if (frameless)
         m_serenity_shell->set_frameless(window_surface->chrome, true);
+    // The app placed this frameless window before show() (a speech bubble
+    // above CatDog, for example). Send the origin now: it arrives before the
+    // first commit, so SerenityDE can use it instead of cascading the window.
+    if (self_positioned)
+        m_serenity_shell->set_position(window_surface->chrome, position);
 
     // A non-resizable window pins min == max (fullscreen still overrides this).
     if (!resizable) {

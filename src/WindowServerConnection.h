@@ -145,6 +145,10 @@ private:
         // themselves with Window::move_to(); forward that through
         // serenity_toplevel.set_position.
         bool frameless { false };
+        // A frameless window the client positioned before show() (a speech
+        // bubble, for example). The compositor must honour that origin instead
+        // of cascading the window when it maps, so send it at creation.
+        bool self_positioned { false };
         RefPtr<Gfx::Bitmap> bitmap;
         i32 last_serial { -1 };
         // Coalesce configure-driven repaints: at most one resize+paint is in

@@ -180,7 +180,7 @@ public:
     WaylandDataDevice& data_device() { return *m_data_device; }
 
     // Window <-> xdg_toplevel lifecycle.
-    void create_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize, ByteString const& title, bool has_alpha, bool resizable, bool frameless, i32 window_type, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin = {});
+    void create_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize, ByteString const& title, bool has_alpha, bool resizable, bool frameless, bool self_positioned, i32 window_type, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin = {});
     void destroy_window(i32 window_id);
     void set_title(i32 window_id, ByteString const& title);
 
@@ -556,7 +556,7 @@ private:
     void render_csd_titlebar(WindowSurface const&, Gfx::Bitmap&, int width);
     void create_layer_window(i32 window_id, i32 window_type, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable);
     void create_overlay_window(i32 window_id, i32 window_type, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable);
-    void create_toplevel_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin);
+    void create_toplevel_window(i32 window_id, Gfx::IntPoint position, Gfx::IntSize size, ByteString const& title, bool has_alpha, bool resizable, bool frameless, bool self_positioned, i32 window_mode, i32 parent_window_id, Gfx::IntRect const& launch_origin);
     void activate_window(i32 window_id);
     void on_activation_token_done(i32 window_id, xdg_activation_token_v1* token, char const* token_string);
     void on_global_pointer_position(wl_surface*, u32 instance, i32 relative_x, i32 relative_y);

@@ -132,6 +132,10 @@ void WaylandClient::on_global_pointer_position(wl_surface* surface, u32, i32 rel
             origin.x() + static_cast<int>(static_cast<i64>(relative_x) * window_surface.logical_size.width() / 65536),
             origin.y() + static_cast<int>(static_cast<i64>(relative_y) * window_surface.logical_size.height() / 65536),
         };
+        trace("LibWM/Wayland: pointer for window {} origin {},{} (known={}) size {}x{} relative {}x{} -> {},{}",
+            window_surface.window_id, origin.x(), origin.y(), window_surface.origin_known,
+            window_surface.logical_size.width(), window_surface.logical_size.height(),
+            relative_x, relative_y, position.x(), position.y());
         // Several observed windows report the same cursor: forward each new
         // position once.
         if (m_has_tracked_position && position == m_last_tracked_position)
