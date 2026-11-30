@@ -1,0 +1,1436 @@
+LibAccessibility/LibGUI: AT-SPI Table, relations and dbus-1 transport
+
+Expose model-backed child nodes for ListView, TreeView and TableView, with the
+Selection interface and the Table interface (rows, columns, cell access,
+selected rows/columns and row/column selection). Pair an adjacent label and
+input as label-for / labelled-by relations. Emit NameChanged for labels and
+buttons so dynamic status text is announced.
+
+Replace the libsystemd/sd-bus transport with the reference dbus-1 library. The
+AT-SPI handlers stay unchanged behind a small sd-bus-compatible shim
+(Linux/SdBusCompat.*), so LibAccessibility no longer needs libsystemd and the
+framework builds on a non-systemd host.
+
+diff --git a/Userland/Libraries/LibAccessibility/Server.h b/Userland/Libraries/LibAccessibility/Server.h
+--- a/Userland/Libraries/LibAccessibility/Server.h
++++ b/Userland/Libraries/LibAccessibility/Server.h
+@@ -26,6 +26,7 @@
+     Frame = 23,
+     Label = 29,
+     List = 31,
++    ListItem = 32,
+     Menu = 33,
+     MenuBar = 34,
+     MenuItem = 35,
+@@ -37,6 +38,7 @@
+     ScrollBar = 48,
+     Slider = 51,
+     Table = 55,
++    TableCell = 56,
+     Terminal = 60,
+     Text = 61,
+     ToggleButton = 62,
+@@ -58,6 +60,8 @@
+     StateEnabled = 1u << 8,
+     StateFocusable = 1u << 11,
+     StateFocused = 1u << 12,
++    StateSelectable = 1u << 22,
++    StateSelected = 1u << 23,
+     StateSensitive = 1u << 23,
+     StateShowing = 1u << 25,
+     StateVisible = 1u << 30,
+@@ -86,6 +90,23 @@
+     Vector<int> selected_children;
+     Function<void(int)> select_child;
+     Function<void()> clear_selection;
++    // Table (table, tree-table). Cells are the node's first
++    // table_rows * table_columns children, row-major.
++    bool is_table { false };
++    int table_rows { 0 };
++    int table_columns { 0 };
++    Function<bool(int, int)> table_cell_selected;
++    Function<void(int, int, bool)> table_select_cell;
++    Function<void(int, bool)> table_select_row;
++    Function<void(int, bool)> table_select_column;
++    // Relations: a label and its input are paired by adjacency in the widget
++    // tree. `target` is the other node's tag; the D-Bus backend resolves it to
++    // an accessible object path.
++    struct Relation {
++        String type;
++        void* target { nullptr };
++    };
++    Vector<Relation> relations;
+     // Text/EditableText. `is_text` is separate from a non-empty string so an
+     // empty text editor still exposes the interface.
+     bool is_text { false };
+@@ -115,6 +136,7 @@
+     // Optional event notifications. Backends without a transport ignore them.
+     virtual void notify_state_changed(void*, StringView, bool) { }
+     virtual void notify_text_changed(void*) { }
++    virtual void notify_name_changed(void*, StringView) { }
+ };
+ 
+ }
+diff --git a/Userland/Libraries/LibAccessibility/Server.cpp b/Userland/Libraries/LibAccessibility/Server.cpp
+--- a/Userland/Libraries/LibAccessibility/Server.cpp
++++ b/Userland/Libraries/LibAccessibility/Server.cpp
+@@ -6,7 +6,7 @@
+ 
+ #include "Server.h"
+ 
+-#if defined(__linux__) && defined(HAVE_SDBUS)
++#if defined(__linux__) && defined(HAVE_DBUS)
+ #    include "Linux/DBusServer.h"
+ #endif
+ 
+@@ -14,7 +14,7 @@
+ 
+ OwnPtr<Server> Server::create(Snapshot snapshot)
+ {
+-#if defined(__linux__) && defined(HAVE_SDBUS)
++#if defined(__linux__) && defined(HAVE_DBUS)
+     return make<Linux::DBusServer>(move(snapshot));
+ #else
+     (void)snapshot;
+diff --git a/Userland/Libraries/LibAccessibility/CMakeLists.txt b/Userland/Libraries/LibAccessibility/CMakeLists.txt
+--- a/Userland/Libraries/LibAccessibility/CMakeLists.txt
++++ b/Userland/Libraries/LibAccessibility/CMakeLists.txt
+@@ -6,15 +6,15 @@
+ # the platform-neutral Accessibility::Server API.
+ if (BUILD_LAGOM)
+     find_package(PkgConfig REQUIRED)
+-    pkg_check_modules(SDBUS REQUIRED libsystemd)
+-    list(APPEND SOURCES Linux/DBusServer.cpp)
++    pkg_check_modules(DBUS REQUIRED dbus-1)
++    list(APPEND SOURCES Linux/DBusServer.cpp Linux/SdBusCompat.cpp)
+ endif()
+ 
+ serenity_lib(LibAccessibility accessibility)
+ target_link_libraries(LibAccessibility PRIVATE LibCore LibGfx)
+ 
+ if (BUILD_LAGOM)
+-    target_include_directories(LibAccessibility PRIVATE ${SDBUS_INCLUDE_DIRS})
+-    target_link_libraries(LibAccessibility PRIVATE ${SDBUS_LIBRARIES})
+-    target_compile_definitions(LibAccessibility PRIVATE HAVE_SDBUS=1)
++    target_include_directories(LibAccessibility PRIVATE ${DBUS_INCLUDE_DIRS})
++    target_link_libraries(LibAccessibility PRIVATE ${DBUS_LIBRARIES})
++    target_compile_definitions(LibAccessibility PRIVATE HAVE_DBUS=1)
+ endif()
+diff --git a/Userland/Libraries/LibAccessibility/Linux/DBusServer.h b/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
+--- a/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
++++ b/Userland/Libraries/LibAccessibility/Linux/DBusServer.h
+@@ -8,7 +8,7 @@
+ 
+ #include <LibAccessibility/Server.h>
+ #include <LibCore/Notifier.h>
+-#include <systemd/sd-bus.h>
++#include "SdBusCompat.h"
+ 
+ namespace Accessibility::Linux {
+ 
+@@ -19,6 +19,7 @@
+ 
+     virtual void notify_state_changed(void*, StringView, bool) override;
+     virtual void notify_text_changed(void*) override;
++    virtual void notify_name_changed(void*, StringView) override;
+ 
+     struct FlatNode {
+         ByteString path;
+@@ -48,6 +49,7 @@
+     static int handle_get_parent(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_get_application(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_get_interfaces(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_get_relation_set(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_introspect(sd_bus_message*, void*, sd_bus_error*);
+ 
+     static int handle_component_contains(sd_bus_message*, void*, sd_bus_error*);
+@@ -79,6 +81,25 @@
+     static int handle_selection_clear(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_selection_is_child_selected(sd_bus_message*, void*, sd_bus_error*);
+ 
++    static int handle_table_get_n_rows(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_n_columns(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_accessible_at(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_row_header(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_column_header(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_row_description(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_column_description(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_row_extent_at(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_column_extent_at(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_selected_rows(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_get_selected_columns(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_is_row_selected(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_is_column_selected(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_is_selected(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_add_row_selection(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_remove_row_selection(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_add_column_selection(sd_bus_message*, void*, sd_bus_error*);
++    static int handle_table_remove_column_selection(sd_bus_message*, void*, sd_bus_error*);
++
+     static int handle_text_get_text(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_text_get_string_at_offset(sd_bus_message*, void*, sd_bus_error*);
+     static int handle_text_get_character_count(sd_bus_message*, void*, sd_bus_error*);
+diff --git a/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp b/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
+--- a/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
++++ b/Userland/Libraries/LibAccessibility/Linux/DBusServer.cpp
+@@ -10,7 +10,7 @@
+ #include <LibCore/EventLoop.h>
+ #include <errno.h>
+ #include <string.h>
+-#include <systemd/sd-bus-vtable.h>
++#include "SdBusCompat.h"
+ #include <unistd.h>
+ 
+ namespace Accessibility::Linux {
+@@ -30,6 +30,7 @@
+     <method name="GetParent"><arg direction="out" type="(so)"/></method>
+     <method name="GetApplication"><arg direction="out" type="(so)"/></method>
+     <method name="GetInterfaces"><arg direction="out" type="as"/></method>
++    <method name="GetRelationSet"><arg direction="out" type="a(so)"/></method>
+   </interface>
+   <interface name="org.a11y.atspi.Component">
+     <method name="Contains">
+@@ -123,6 +124,72 @@
+       <arg direction="out" type="b"/>
+     </method>
+   </interface>
++  <interface name="org.a11y.atspi.Table">
++    <method name="GetNRows"><arg direction="out" type="i"/></method>
++    <method name="GetNColumns"><arg direction="out" type="i"/></method>
++    <method name="GetAccessibleAt">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="(so)"/>
++    </method>
++    <method name="GetRowHeader">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="out" type="(so)"/>
++    </method>
++    <method name="GetColumnHeader">
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="(so)"/>
++    </method>
++    <method name="GetRowDescription">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="out" type="s"/>
++    </method>
++    <method name="GetColumnDescription">
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="s"/>
++    </method>
++    <method name="GetRowExtentAt">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="i"/>
++    </method>
++    <method name="GetColumnExtentAt">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="i"/>
++    </method>
++    <method name="GetSelectedRows"><arg direction="out" type="ai"/></method>
++    <method name="GetSelectedColumns"><arg direction="out" type="ai"/></method>
++    <method name="IsRowSelected">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="IsColumnSelected">
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="IsSelected">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="AddRowSelection">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="RemoveRowSelection">
++      <arg direction="in" name="row" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="AddColumnSelection">
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++    <method name="RemoveColumnSelection">
++      <arg direction="in" name="column" type="i"/>
++      <arg direction="out" type="b"/>
++    </method>
++  </interface>
+   <interface name="org.a11y.atspi.Text">
+     <method name="GetText">
+       <arg direction="in" name="startOffset" type="i"/>
+@@ -307,6 +374,7 @@
+         SD_BUS_METHOD("GetParent", "", "(so)", handle_get_parent, 0),
+         SD_BUS_METHOD("GetApplication", "", "(so)", handle_get_application, 0),
+         SD_BUS_METHOD("GetInterfaces", "", "as", handle_get_interfaces, 0),
++        SD_BUS_METHOD("GetRelationSet", "", "a(so)", handle_get_relation_set, 0),
+         SD_BUS_METHOD("Introspect", "", "s", handle_introspect, 0),
+         SD_BUS_VTABLE_END,
+     };
+@@ -361,6 +429,30 @@
+     };
+     (void)sd_bus_add_object_vtable(m_bus, nullptr, root_path, "org.a11y.atspi.Selection", selection_vtable, this);
+     (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Selection", selection_vtable, nullptr, this);
++    static sd_bus_vtable const table_vtable[] = {
++        SD_BUS_VTABLE_START(0),
++        SD_BUS_METHOD("GetNRows", "", "i", handle_table_get_n_rows, 0),
++        SD_BUS_METHOD("GetNColumns", "", "i", handle_table_get_n_columns, 0),
++        SD_BUS_METHOD("GetAccessibleAt", "ii", "(so)", handle_table_get_accessible_at, 0),
++        SD_BUS_METHOD("GetRowHeader", "i", "(so)", handle_table_get_row_header, 0),
++        SD_BUS_METHOD("GetColumnHeader", "i", "(so)", handle_table_get_column_header, 0),
++        SD_BUS_METHOD("GetRowDescription", "i", "s", handle_table_get_row_description, 0),
++        SD_BUS_METHOD("GetColumnDescription", "i", "s", handle_table_get_column_description, 0),
++        SD_BUS_METHOD("GetRowExtentAt", "ii", "i", handle_table_get_row_extent_at, 0),
++        SD_BUS_METHOD("GetColumnExtentAt", "ii", "i", handle_table_get_column_extent_at, 0),
++        SD_BUS_METHOD("GetSelectedRows", "", "ai", handle_table_get_selected_rows, 0),
++        SD_BUS_METHOD("GetSelectedColumns", "", "ai", handle_table_get_selected_columns, 0),
++        SD_BUS_METHOD("IsRowSelected", "i", "b", handle_table_is_row_selected, 0),
++        SD_BUS_METHOD("IsColumnSelected", "i", "b", handle_table_is_column_selected, 0),
++        SD_BUS_METHOD("IsSelected", "ii", "b", handle_table_is_selected, 0),
++        SD_BUS_METHOD("AddRowSelection", "i", "b", handle_table_add_row_selection, 0),
++        SD_BUS_METHOD("RemoveRowSelection", "i", "b", handle_table_remove_row_selection, 0),
++        SD_BUS_METHOD("AddColumnSelection", "i", "b", handle_table_add_column_selection, 0),
++        SD_BUS_METHOD("RemoveColumnSelection", "i", "b", handle_table_remove_column_selection, 0),
++        SD_BUS_VTABLE_END
++    };
++    (void)sd_bus_add_object_vtable(m_bus, nullptr, root_path, "org.a11y.atspi.Table", table_vtable, this);
++    (void)sd_bus_add_fallback_vtable(m_bus, nullptr, accessible_prefix, "org.a11y.atspi.Table", table_vtable, nullptr, this);
+ 
+     static sd_bus_vtable const text_vtable[] = {
+         SD_BUS_VTABLE_START(0),
+@@ -500,6 +592,35 @@
+     sd_bus_message_unref(message);
+ }
+ 
++void DBusServer::notify_name_changed(void* tag, StringView name)
++{
++    if (!m_bus)
++        return;
++    auto path = path_for_tag(tag);
++    if (path.is_empty())
++        return;
++    auto copy = MUST(String::from_utf8(name));
++    auto bytes = copy.to_byte_string();
++
++    sd_bus_message* message = nullptr;
++    if (sd_bus_message_new_signal(m_bus, &message, path.characters(), "org.a11y.atspi.Event.Object", "NameChanged") < 0)
++        return;
++    int result = sd_bus_message_append(message, "s", bytes.characters());
++    if (result >= 0)
++        result = sd_bus_message_append(message, "i", 0);
++    if (result >= 0)
++        result = sd_bus_message_append(message, "i", 0);
++    if (result >= 0)
++        result = sd_bus_message_append(message, "v", "s", "");
++    if (result >= 0)
++        result = sd_bus_message_open_container(message, 'a', "{sv}");
++    if (result >= 0)
++        result = sd_bus_message_close_container(message);
++    if (result >= 0)
++        (void)sd_bus_send(nullptr, message, nullptr);
++    sd_bus_message_unref(message);
++}
++
+ void DBusServer::notify_text_changed(void* tag)
+ {
+     if (!m_bus)
+@@ -653,6 +774,44 @@
+     return sd_bus_reply_method_return(message, "(so)", server.m_bus_name.characters(), root_path);
+ }
+ 
++int DBusServer::handle_get_relation_set(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto& server = *static_cast<DBusServer*>(data);
++    auto snapshot = server.flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source)
++        return reply_node_error(message);
++
++    sd_bus_message* reply = nullptr;
++    int result = sd_bus_message_new_method_return(message, &reply);
++    if (result < 0)
++        return result;
++    result = sd_bus_message_open_container(reply, 'a', "(so)");
++    if (result >= 0) {
++        for (auto const& relation : node->source->relations) {
++            ByteString target;
++            for (auto const& candidate : snapshot.nodes) {
++                if (candidate.source && candidate.source->tag == relation.target) {
++                    target = candidate.path;
++                    break;
++                }
++            }
++            if (target.is_empty())
++                continue;
++            auto type = relation.type.to_byte_string();
++            result = sd_bus_message_append(reply, "(so)", type.characters(), target.characters());
++            if (result < 0)
++                break;
++        }
++    }
++    if (result >= 0)
++        result = sd_bus_message_close_container(reply);
++    if (result >= 0)
++        result = sd_bus_send(nullptr, reply, nullptr);
++    sd_bus_message_unref(reply);
++    return result;
++}
++
+ int DBusServer::handle_get_interfaces(sd_bus_message* message, void* data, sd_bus_error*)
+ {
+     auto& server = *static_cast<DBusServer*>(data);
+@@ -677,6 +836,8 @@
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Value");
+     if (result >= 0 && node->source && node->source->is_selection)
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Selection");
++    if (result >= 0 && node->source && node->source->is_table)
++        result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Table");
+     if (result >= 0 && node->source && node->source->is_text)
+         result = sd_bus_message_append(reply, "s", "org.a11y.atspi.Text");
+     if (result >= 0 && node->source && node->source->editable)
+@@ -997,6 +1158,267 @@
+     return sd_bus_reply_method_return(message, "b", node->source->selected_children.contains_slow(child) ? 1 : 0);
+ }
+ 
++static char const* null_accessibility_path = "/org/a11y/atspi/null";
++
++int DBusServer::handle_table_get_n_rows(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "i", node->source->table_rows);
++}
++
++int DBusServer::handle_table_get_n_columns(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "i", node->source->table_columns);
++}
++
++int DBusServer::handle_table_get_accessible_at(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto& server = *static_cast<DBusServer*>(data);
++    auto snapshot = server.flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    int row = 0;
++    int column = 0;
++    if (sd_bus_message_read(message, "ii", &row, &column) < 0)
++        return -EINVAL;
++    char const* path = null_accessibility_path;
++    if (row >= 0 && column >= 0 && row < node->source->table_rows && column < node->source->table_columns) {
++        int const child = row * node->source->table_columns + column;
++        if (child >= 0 && child < static_cast<int>(node->children.size()))
++            path = snapshot.nodes[node->children[child]].path.characters();
++    }
++    return sd_bus_reply_method_return(message, "(so)", server.m_bus_name.characters(), path);
++}
++
++int DBusServer::handle_table_get_row_header(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto& server = *static_cast<DBusServer*>(data);
++    auto snapshot = server.flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "(so)", server.m_bus_name.characters(), null_accessibility_path);
++}
++
++int DBusServer::handle_table_get_column_header(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto& server = *static_cast<DBusServer*>(data);
++    auto snapshot = server.flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "(so)", server.m_bus_name.characters(), null_accessibility_path);
++}
++
++int DBusServer::handle_table_get_row_description(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "s", "");
++}
++
++int DBusServer::handle_table_get_column_description(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    return sd_bus_reply_method_return(message, "s", "");
++}
++
++int DBusServer::handle_table_get_row_extent_at(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    int row = 0;
++    int column = 0;
++    if (sd_bus_message_read(message, "ii", &row, &column) < 0)
++        return -EINVAL;
++    return sd_bus_reply_method_return(message, "i", 1);
++}
++
++int DBusServer::handle_table_get_column_extent_at(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table)
++        return reply_node_error(message);
++    int row = 0;
++    int column = 0;
++    if (sd_bus_message_read(message, "ii", &row, &column) < 0)
++        return -EINVAL;
++    return sd_bus_reply_method_return(message, "i", 1);
++}
++
++int DBusServer::handle_table_get_selected_rows(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_cell_selected)
++        return reply_node_error(message);
++    sd_bus_message* reply = nullptr;
++    int result = sd_bus_message_new_method_return(message, &reply);
++    if (result < 0)
++        return result;
++    result = sd_bus_message_open_container(reply, 'a', "i");
++    if (result >= 0) {
++        for (int row = 0; row < node->source->table_rows; ++row) {
++            for (int column = 0; column < node->source->table_columns; ++column) {
++                if (!node->source->table_cell_selected(row, column))
++                    continue;
++                result = sd_bus_message_append(reply, "i", row);
++                break;
++            }
++            if (result < 0)
++                break;
++        }
++    }
++    if (result >= 0)
++        result = sd_bus_message_close_container(reply);
++    if (result >= 0)
++        result = sd_bus_send(nullptr, reply, nullptr);
++    sd_bus_message_unref(reply);
++    return result;
++}
++
++int DBusServer::handle_table_get_selected_columns(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_cell_selected)
++        return reply_node_error(message);
++    sd_bus_message* reply = nullptr;
++    int result = sd_bus_message_new_method_return(message, &reply);
++    if (result < 0)
++        return result;
++    result = sd_bus_message_open_container(reply, 'a', "i");
++    if (result >= 0) {
++        for (int column = 0; column < node->source->table_columns; ++column) {
++            for (int row = 0; row < node->source->table_rows; ++row) {
++                if (!node->source->table_cell_selected(row, column))
++                    continue;
++                result = sd_bus_message_append(reply, "i", column);
++                break;
++            }
++            if (result < 0)
++                break;
++        }
++    }
++    if (result >= 0)
++        result = sd_bus_message_close_container(reply);
++    if (result >= 0)
++        result = sd_bus_send(nullptr, reply, nullptr);
++    sd_bus_message_unref(reply);
++    return result;
++}
++
++int DBusServer::handle_table_is_row_selected(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_cell_selected)
++        return reply_node_error(message);
++    int row = 0;
++    if (sd_bus_message_read(message, "i", &row) < 0)
++        return -EINVAL;
++    bool selected = row >= 0 && row < node->source->table_rows && node->source->table_columns > 0;
++    for (int column = 0; selected && column < node->source->table_columns; ++column)
++        selected = node->source->table_cell_selected(row, column);
++    return sd_bus_reply_method_return(message, "b", selected ? 1 : 0);
++}
++
++int DBusServer::handle_table_is_column_selected(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_cell_selected)
++        return reply_node_error(message);
++    int column = 0;
++    if (sd_bus_message_read(message, "i", &column) < 0)
++        return -EINVAL;
++    bool selected = column >= 0 && column < node->source->table_columns && node->source->table_rows > 0;
++    for (int row = 0; selected && row < node->source->table_rows; ++row)
++        selected = node->source->table_cell_selected(row, column);
++    return sd_bus_reply_method_return(message, "b", selected ? 1 : 0);
++}
++
++int DBusServer::handle_table_is_selected(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_cell_selected)
++        return reply_node_error(message);
++    int row = 0;
++    int column = 0;
++    if (sd_bus_message_read(message, "ii", &row, &column) < 0)
++        return -EINVAL;
++    return sd_bus_reply_method_return(message, "b", node->source->table_cell_selected(row, column) ? 1 : 0);
++}
++
++int DBusServer::handle_table_add_row_selection(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_select_row)
++        return reply_node_error(message);
++    int row = 0;
++    if (sd_bus_message_read(message, "i", &row) < 0)
++        return -EINVAL;
++    node->source->table_select_row(row, true);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_table_remove_row_selection(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_select_row)
++        return reply_node_error(message);
++    int row = 0;
++    if (sd_bus_message_read(message, "i", &row) < 0)
++        return -EINVAL;
++    node->source->table_select_row(row, false);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_table_add_column_selection(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_select_column)
++        return reply_node_error(message);
++    int column = 0;
++    if (sd_bus_message_read(message, "i", &column) < 0)
++        return -EINVAL;
++    node->source->table_select_column(column, true);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
++int DBusServer::handle_table_remove_column_selection(sd_bus_message* message, void* data, sd_bus_error*)
++{
++    auto snapshot = static_cast<DBusServer*>(data)->flatten();
++    auto* node = node_at(snapshot.nodes, sd_bus_message_get_path(message));
++    if (!node || !node->source || !node->source->is_table || !node->source->table_select_column)
++        return reply_node_error(message);
++    int column = 0;
++    if (sd_bus_message_read(message, "i", &column) < 0)
++        return -EINVAL;
++    node->source->table_select_column(column, false);
++    return sd_bus_reply_method_return(message, "b", 1);
++}
++
+ static StringView node_text(DBusServer::FlatNode const* node)
+ {
+     if (!node || !node->source)
+diff --git a/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.h b/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.h
+new file mode 100644
+--- /dev/null
++++ b/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.h
+@@ -0,0 +1,83 @@
++/*
++ * Copyright (c) 2026, Serenity Desktop Environment contributors.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// A very small subset of the sd-bus API, implemented on the reference dbus-1
++// library. LibAccessibility uses only method dispatch, basic-typed arguments,
++// containers and signals; this header keeps the AT-SPI server code unchanged
++// while removing the libsystemd dependency, so the framework also builds on a
++// non-systemd host.
++
++#pragma once
++
++#include <AK/ByteString.h>
++#include <AK/Vector.h>
++#include <dbus/dbus.h>
++#include <stdarg.h>
++#include <stdint.h>
++
++struct sd_bus;
++
++struct sd_bus_error {
++    char const* name { nullptr };
++    char const* message { nullptr };
++};
++
++struct sd_bus_message;
++
++using sd_bus_message_handler_t = int (*)(sd_bus_message*, void*, sd_bus_error*);
++
++struct sd_bus_vtable {
++    enum Kind {
++        Start,
++        Method,
++        Signal,
++        End,
++    } kind;
++    char const* member { nullptr };
++    char const* signature { nullptr };
++    char const* result { nullptr };
++    sd_bus_message_handler_t handler { nullptr };
++};
++
++#define SD_BUS_VTABLE_START(flags) { sd_bus_vtable::Start, nullptr, nullptr, nullptr, nullptr }
++#define SD_BUS_METHOD(name, in, out, handler, flags) { sd_bus_vtable::Method, name, in, out, handler }
++#define SD_BUS_SIGNAL(name, sig, flags) { sd_bus_vtable::Signal, name, sig, nullptr, nullptr }
++#define SD_BUS_VTABLE_END { sd_bus_vtable::End, nullptr, nullptr, nullptr, nullptr }
++
++struct sd_bus_message {
++    DBusConnection* connection { nullptr };
++    DBusMessage* message { nullptr };
++    DBusMessageIter read_iterator;
++    bool read_started { false };
++    DBusMessageIter write_iterator;
++    bool write_started { false };
++    Vector<DBusMessageIter> containers;
++};
++
++int sd_bus_new(sd_bus**);
++int sd_bus_set_address(sd_bus*, char const*);
++int sd_bus_set_bus_client(sd_bus*, int);
++int sd_bus_start(sd_bus*);
++int sd_bus_request_name(sd_bus*, char const*, uint64_t);
++int sd_bus_add_object_vtable(sd_bus*, void*, char const*, char const*, sd_bus_vtable const*, void*);
++int sd_bus_add_fallback_vtable(sd_bus*, void*, char const*, char const*, sd_bus_vtable const*, void*, void*);
++int sd_bus_get_fd(sd_bus*);
++int sd_bus_process(sd_bus*, void*);
++int sd_bus_flush(sd_bus*);
++void sd_bus_unref(sd_bus*);
++void sd_bus_flush_close_unref(sd_bus*);
++
++int sd_bus_message_new_method_return(sd_bus_message*, sd_bus_message**);
++int sd_bus_message_new_signal(sd_bus*, sd_bus_message**, char const*, char const*, char const*);
++int sd_bus_message_append(sd_bus_message*, char const*, ...);
++int sd_bus_message_open_container(sd_bus_message*, char, char const*);
++int sd_bus_message_close_container(sd_bus_message*);
++int sd_bus_message_read(sd_bus_message*, char const*, ...);
++char const* sd_bus_message_get_path(sd_bus_message*);
++int sd_bus_reply_method_return(sd_bus_message*, char const*, ...);
++int sd_bus_reply_method_errorf(sd_bus_message*, char const*, char const*, ...);
++int sd_bus_send(sd_bus*, sd_bus_message*, uint64_t*);
++void sd_bus_message_unref(sd_bus_message*);
+diff --git a/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.cpp b/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.cpp
+new file mode 100644
+--- /dev/null
++++ b/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.cpp
+@@ -0,0 +1,505 @@
++/*
++ * Copyright (c) 2026, Serenity Desktop Environment contributors.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// dbus-1 backing for the sd-bus subset in SdBusCompat.h.
++
++#include "SdBusCompat.h"
++
++#include <AK/StringView.h>
++#include <cstdio>
++#include <cstring>
++
++struct sd_bus {
++    DBusConnection* connection { nullptr };
++    ByteString address;
++};
++
++namespace {
++
++struct HandlerEntry {
++    ByteString interface_name;
++    ByteString member;
++    ByteString object_path;
++    ByteString fallback_prefix;
++    sd_bus_message_handler_t handler { nullptr };
++    void* userdata { nullptr };
++};
++
++Vector<HandlerEntry> s_handlers;
++
++DBusMessageIter* current_write_iterator(sd_bus_message* message)
++{
++    return message->containers.is_empty() ? &message->write_iterator : &message->containers.last();
++}
++
++int append_format(DBusMessageIter* iterator, char const*& signature, va_list& arguments);
++
++int append_basic(DBusMessageIter* iterator, char type, va_list& arguments)
++{
++    switch (type) {
++    case 'i': {
++        dbus_int32_t value = va_arg(arguments, int);
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_INT32, &value) ? 0 : -1;
++    }
++    case 'u': {
++        dbus_uint32_t value = va_arg(arguments, unsigned);
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_UINT32, &value) ? 0 : -1;
++    }
++    case 'b': {
++        dbus_bool_t value = va_arg(arguments, int) ? TRUE : FALSE;
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_BOOLEAN, &value) ? 0 : -1;
++    }
++    case 'q': {
++        dbus_uint16_t value = static_cast<dbus_uint16_t>(va_arg(arguments, int));
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_UINT16, &value) ? 0 : -1;
++    }
++    case 'd': {
++        double value = va_arg(arguments, double);
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_DOUBLE, &value) ? 0 : -1;
++    }
++    case 's': {
++        char const* value = va_arg(arguments, char const*);
++        if (!value)
++            value = "";
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_STRING, &value) ? 0 : -1;
++    }
++    case 'o': {
++        char const* value = va_arg(arguments, char const*);
++        if (!value)
++            value = "/";
++        return dbus_message_iter_append_basic(iterator, DBUS_TYPE_OBJECT_PATH, &value) ? 0 : -1;
++    }
++    default:
++        return -1;
++    }
++}
++
++int append_format(DBusMessageIter* iterator, char const*& signature, va_list& arguments)
++{
++    while (*signature && *signature != ')') {
++        char const type = *signature++;
++        if (type == '(') {
++            DBusMessageIter structure;
++            if (!dbus_message_iter_open_container(iterator, DBUS_TYPE_STRUCT, nullptr, &structure))
++                return -1;
++            if (append_format(&structure, signature, arguments) < 0)
++                return -1;
++            if (*signature != ')')
++                return -1;
++            ++signature;
++            if (!dbus_message_iter_close_container(iterator, &structure))
++                return -1;
++        } else if (type == 'v') {
++            char const* variant_signature = va_arg(arguments, char const*);
++            if (!variant_signature)
++                return -1;
++            DBusMessageIter variant;
++            if (!dbus_message_iter_open_container(iterator, DBUS_TYPE_VARIANT, variant_signature, &variant))
++                return -1;
++            char const* inner = variant_signature;
++            if (append_format(&variant, inner, arguments) < 0)
++                return -1;
++            if (!dbus_message_iter_close_container(iterator, &variant))
++                return -1;
++        } else if (type == 'a') {
++            // Arrays are opened with sd_bus_message_open_container in this code.
++            return -1;
++        } else {
++            if (append_basic(iterator, type, arguments) < 0)
++                return -1;
++        }
++    }
++    return 0;
++}
++
++DBusHandlerResult message_filter(DBusConnection* connection, DBusMessage* message, void*)
++{
++    if (dbus_message_get_type(message) != DBUS_MESSAGE_TYPE_METHOD_CALL)
++        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
++
++    char const* interface_name = dbus_message_get_interface(message);
++    char const* member = dbus_message_get_member(message);
++    char const* path = dbus_message_get_path(message);
++    if (!interface_name || !member)
++        return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
++
++    // sd-bus serves Introspect from the interface vtable; dbus clients ask the
++    // standard Introspectable interface. Accept both spellings.
++    bool const introspect = strcmp(member, "Introspect") == 0;
++
++    for (auto const& entry : s_handlers) {
++        if (entry.member != member)
++            continue;
++        if (!introspect && entry.interface_name != interface_name)
++            continue;
++        if (!entry.fallback_prefix.is_empty()) {
++            if (!path || !StringView { path, strlen(path) }.starts_with(entry.fallback_prefix))
++                continue;
++        } else if (!entry.object_path.is_empty() && path && entry.object_path != path) {
++            continue;
++        }
++
++        auto* wrapper = new sd_bus_message;
++        wrapper->connection = connection;
++        wrapper->message = message;
++        dbus_message_ref(message);
++        dbus_message_iter_init(message, &wrapper->read_iterator);
++        wrapper->read_started = true;
++        int result = entry.handler(wrapper, entry.userdata, nullptr);
++        sd_bus_message_unref(wrapper);
++        if (result < 0)
++            return DBUS_HANDLER_RESULT_HANDLED;
++        return DBUS_HANDLER_RESULT_HANDLED;
++    }
++    return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
++}
++
++int register_vtable(const char* object_path, char const* interface_name, sd_bus_vtable const* vtable, void* userdata, bool fallback)
++{
++    if (!vtable || !interface_name)
++        return -1;
++    for (size_t index = 0; vtable[index].kind != sd_bus_vtable::End; ++index) {
++        auto const& entry = vtable[index];
++        if (entry.kind != sd_bus_vtable::Method || !entry.member)
++            continue;
++        s_handlers.append({
++            .interface_name = interface_name,
++            .member = entry.member,
++            .object_path = fallback ? ByteString {} : ByteString { object_path ? object_path : "" },
++            .fallback_prefix = fallback ? ByteString { object_path ? object_path : "" } : ByteString {},
++            .handler = entry.handler,
++            .userdata = userdata,
++        });
++    }
++    return 0;
++}
++
++}
++
++int sd_bus_new(sd_bus** out)
++{
++    if (!out)
++        return -1;
++    *out = new sd_bus;
++    return 0;
++}
++
++int sd_bus_set_address(sd_bus* bus, char const* address)
++{
++    if (!bus || !address)
++        return -1;
++    bus->address = address;
++    return 0;
++}
++
++int sd_bus_set_bus_client(sd_bus*, int)
++{
++    return 0;
++}
++
++int sd_bus_start(sd_bus* bus)
++{
++    if (!bus || bus->address.is_empty())
++        return -1;
++    DBusError error;
++    dbus_error_init(&error);
++    auto* connection = dbus_connection_open_private(bus->address.characters(), &error);
++    if (!connection) {
++        if (dbus_error_is_set(&error))
++            dbus_error_free(&error);
++        return -1;
++    }
++    dbus_connection_set_exit_on_disconnect(connection, FALSE);
++    if (!dbus_bus_register(connection, &error)) {
++        if (dbus_error_is_set(&error))
++            dbus_error_free(&error);
++        dbus_connection_close(connection);
++        dbus_connection_unref(connection);
++        return -1;
++    }
++    dbus_connection_add_filter(connection, message_filter, nullptr, nullptr);
++    bus->connection = connection;
++    return 0;
++}
++
++int sd_bus_request_name(sd_bus* bus, char const* name, uint64_t)
++{
++    if (!bus || !bus->connection || !name)
++        return -1;
++    DBusError error;
++    dbus_error_init(&error);
++    int result = dbus_bus_request_name(bus->connection, name, DBUS_NAME_FLAG_DO_NOT_QUEUE, &error);
++    if (dbus_error_is_set(&error))
++        dbus_error_free(&error);
++    return result == DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER ? 0 : -1;
++}
++
++int sd_bus_add_object_vtable(sd_bus* bus, void*, char const* path, char const* interface_name, sd_bus_vtable const* vtable, void* userdata)
++{
++    if (!bus || !bus->connection)
++        return -1;
++    return register_vtable(path, interface_name, vtable, userdata, false);
++}
++
++int sd_bus_add_fallback_vtable(sd_bus* bus, void*, char const* path, char const* interface_name, sd_bus_vtable const* vtable, void*, void* userdata)
++{
++    if (!bus || !bus->connection)
++        return -1;
++    return register_vtable(path, interface_name, vtable, userdata, true);
++}
++
++int sd_bus_get_fd(sd_bus* bus)
++{
++    if (!bus || !bus->connection)
++        return -1;
++    int fd = -1;
++    if (!dbus_connection_get_unix_fd(bus->connection, &fd))
++        return -1;
++    return fd;
++}
++
++int sd_bus_process(sd_bus* bus, void*)
++{
++    if (!bus || !bus->connection)
++        return 0;
++    dbus_connection_read_write_dispatch(bus->connection, 0);
++    while (dbus_connection_get_dispatch_status(bus->connection) == DBUS_DISPATCH_DATA_REMAINS)
++        dbus_connection_dispatch(bus->connection);
++    return 0;
++}
++
++int sd_bus_flush(sd_bus* bus)
++{
++    if (bus && bus->connection)
++        dbus_connection_flush(bus->connection);
++    return 0;
++}
++
++void sd_bus_unref(sd_bus* bus)
++{
++    delete bus;
++}
++
++void sd_bus_flush_close_unref(sd_bus* bus)
++{
++    if (!bus)
++        return;
++    if (bus->connection) {
++        dbus_connection_flush(bus->connection);
++        dbus_connection_close(bus->connection);
++        dbus_connection_unref(bus->connection);
++        bus->connection = nullptr;
++    }
++    delete bus;
++}
++
++int sd_bus_message_new_method_return(sd_bus_message* source, sd_bus_message** out)
++{
++    if (!source || !source->message || !out)
++        return -1;
++    auto* message = dbus_message_new_method_return(source->message);
++    if (!message)
++        return -1;
++    auto* wrapper = new sd_bus_message;
++    wrapper->connection = source->connection;
++    wrapper->message = message;
++    dbus_message_iter_init_append(message, &wrapper->write_iterator);
++    wrapper->write_started = true;
++    *out = wrapper;
++    return 0;
++}
++
++int sd_bus_message_new_signal(sd_bus* bus, sd_bus_message** out, char const* path, char const* interface_name, char const* member)
++{
++    if (!bus || !bus->connection || !out || !path || !interface_name || !member)
++        return -1;
++    auto* message = dbus_message_new_signal(path, interface_name, member);
++    if (!message)
++        return -1;
++    auto* wrapper = new sd_bus_message;
++    wrapper->connection = bus->connection;
++    wrapper->message = message;
++    dbus_message_iter_init_append(message, &wrapper->write_iterator);
++    wrapper->write_started = true;
++    *out = wrapper;
++    return 0;
++}
++
++int sd_bus_message_append(sd_bus_message* message, char const* signature, ...)
++{
++    if (!message || !signature)
++        return -1;
++    char const* current = signature;
++    va_list arguments;
++    va_start(arguments, signature);
++    int result = append_format(current_write_iterator(message), current, arguments);
++    va_end(arguments);
++    return result;
++}
++
++int sd_bus_message_open_container(sd_bus_message* message, char type, char const* signature)
++{
++    if (!message)
++        return -1;
++    DBusMessageIter child;
++    if (!dbus_message_iter_open_container(current_write_iterator(message), type, signature, &child))
++        return -1;
++    message->containers.append(child);
++    return 0;
++}
++
++int sd_bus_message_close_container(sd_bus_message* message)
++{
++    if (!message || message->containers.is_empty())
++        return -1;
++    DBusMessageIter child = message->containers.take_last();
++    DBusMessageIter* parent = message->containers.is_empty() ? &message->write_iterator : &message->containers.last();
++    return dbus_message_iter_close_container(parent, &child) ? 0 : -1;
++}
++
++static int read_basic(DBusMessageIter* iterator, char type, va_list& arguments)
++{
++    if (!iterator)
++        return -1;
++    switch (type) {
++    case 'i': {
++        dbus_int32_t value = 0;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_INT32)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, int*) = value;
++        break;
++    }
++    case 'u': {
++        dbus_uint32_t value = 0;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_UINT32)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, unsigned*) = value;
++        break;
++    }
++    case 'b': {
++        dbus_bool_t value = FALSE;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_BOOLEAN)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, int*) = value ? 1 : 0;
++        break;
++    }
++    case 'q': {
++        dbus_uint16_t value = 0;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_UINT16)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, uint16_t*) = value;
++        break;
++    }
++    case 'd': {
++        double value = 0;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_DOUBLE)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, double*) = value;
++        break;
++    }
++    case 's': {
++        char const* value = nullptr;
++        if (dbus_message_iter_get_arg_type(iterator) != DBUS_TYPE_STRING)
++            return -1;
++        dbus_message_iter_get_basic(iterator, &value);
++        *va_arg(arguments, char const**) = value;
++        break;
++    }
++    default:
++        return -1;
++    }
++    dbus_message_iter_next(iterator);
++    return 0;
++}
++
++int sd_bus_message_read(sd_bus_message* message, char const* signature, ...)
++{
++    if (!message || !signature)
++        return -1;
++    va_list arguments;
++    va_start(arguments, signature);
++    int result = 0;
++    for (char const* current = signature; *current; ++current) {
++        if (*current == '(' || *current == ')' || *current == 'a' || *current == '{' || *current == '}') {
++            result = -1;
++            break;
++        }
++        if (read_basic(&message->read_iterator, *current, arguments) < 0) {
++            result = -1;
++            break;
++        }
++    }
++    va_end(arguments);
++    return result;
++}
++
++char const* sd_bus_message_get_path(sd_bus_message* message)
++{
++    return message && message->message ? dbus_message_get_path(message->message) : nullptr;
++}
++
++int sd_bus_reply_method_return(sd_bus_message* message, char const* signature, ...)
++{
++    if (!message)
++        return -1;
++    sd_bus_message* reply = nullptr;
++    if (sd_bus_message_new_method_return(message, &reply) < 0)
++        return -1;
++    char const* current = signature;
++    va_list arguments;
++    va_start(arguments, signature);
++    int result = append_format(current_write_iterator(reply), current, arguments);
++    va_end(arguments);
++    int send_result = -1;
++    if (result >= 0)
++        send_result = sd_bus_send(nullptr, reply, nullptr);
++    sd_bus_message_unref(reply);
++    return result >= 0 ? send_result : result;
++}
++
++int sd_bus_reply_method_errorf(sd_bus_message* message, char const* name, char const* format, ...)
++{
++    if (!message || !message->message)
++        return -1;
++    char buffer[256];
++    va_list arguments;
++    va_start(arguments, format);
++    vsnprintf(buffer, sizeof(buffer), format, arguments);
++    va_end(arguments);
++    auto* reply = dbus_message_new_error(message->message, name, buffer);
++    if (!reply)
++        return -1;
++    dbus_connection_send(message->connection, reply, nullptr);
++    dbus_connection_flush(message->connection);
++    dbus_message_unref(reply);
++    return 0;
++}
++
++int sd_bus_send(sd_bus* bus, sd_bus_message* message, uint64_t*)
++{
++    if (!message || !message->message)
++        return -1;
++    DBusConnection* connection = bus && bus->connection ? bus->connection : message->connection;
++    if (!connection)
++        return -1;
++    if (!dbus_connection_send(connection, message->message, nullptr))
++        return -1;
++    return 0;
++}
++
++void sd_bus_message_unref(sd_bus_message* message)
++{
++    if (!message)
++        return;
++    if (message->message)
++        dbus_message_unref(message->message);
++    delete message;
++}
+diff --git a/Userland/Libraries/LibGUI/AccessibilityServer.cpp b/Userland/Libraries/LibGUI/AccessibilityServer.cpp
+--- a/Userland/Libraries/LibGUI/AccessibilityServer.cpp
++++ b/Userland/Libraries/LibGUI/AccessibilityServer.cpp
+@@ -8,10 +8,12 @@
+ 
+ #include <LibAccessibility/Server.h>
+ #include <LibGUI/AbstractButton.h>
++#include <LibGUI/AbstractView.h>
+ #include <LibGUI/AbstractSlider.h>
+ #include <LibGUI/Application.h>
+ #include <LibGUI/Button.h>
+ #include <LibGUI/Label.h>
++#include <LibGUI/ListView.h>
+ #include <LibGUI/Progressbar.h>
+ #include <LibGUI/TabWidget.h>
+ #include <LibGUI/TextEditor.h>
+@@ -87,6 +89,78 @@
+     if (widget.is_focused())
+         node.states |= Accessibility::StateFocused;
+ 
++    if (is<AbstractView>(widget)) {
++        auto& view = static_cast<AbstractView&>(widget);
++        if (auto* model = view.model()) {
++            bool const is_table = !is<ListView>(widget);
++            int const rows = model->row_count() < 200 ? model->row_count() : 200;
++            int const columns = is_table ? (model->column_count() < 32 ? model->column_count() : 32) : 1;
++            node.is_selection = true;
++            node.is_table = is_table;
++            node.table_rows = rows;
++            node.table_columns = columns;
++            for (int row = 0; row < rows; ++row) {
++                for (int column = 0; column < columns; ++column) {
++                    auto index = model->index(row, column);
++                    if (!index.is_valid())
++                        continue;
++                    Accessibility::Node cell;
++                    cell.role = is_table ? Accessibility::Role::TableCell : Accessibility::Role::ListItem;
++                    cell.name = MUST(String::from_byte_string(index.data().to_byte_string()));
++                    cell.rect = view.content_rect(index).translated(view.screen_relative_rect().location());
++                    cell.states |= Accessibility::StateSelectable;
++                    if (view.is_enabled())
++                        cell.states |= Accessibility::StateEnabled | Accessibility::StateSensitive;
++                    if (view.is_visible())
++                        cell.states |= Accessibility::StateVisible | Accessibility::StateShowing;
++                    if (view.selection().contains(index)) {
++                        cell.states |= Accessibility::StateSelected;
++                        node.selected_children.append(node.children.size());
++                    }
++                    node.children.append(move(cell));
++                }
++            }
++            node.select_child = [&view, model, columns](int child) {
++                if (child < 0)
++                    return;
++                view.selection().set(model->index(child / columns, child % columns));
++            };
++            node.clear_selection = [&view] {
++                view.selection().clear();
++            };
++            if (is_table) {
++                node.table_cell_selected = [&view, model](int row, int column) {
++                    return view.selection().contains(model->index(row, column));
++                };
++                node.table_select_cell = [&view, model](int row, int column, bool select) {
++                    auto index = model->index(row, column);
++                    if (select)
++                        view.selection().add(index);
++                    else
++                        view.selection().remove(index);
++                };
++                node.table_select_row = [&view, model, columns](int row, bool select) {
++                    for (int column = 0; column < columns; ++column) {
++                        auto index = model->index(row, column);
++                        if (select)
++                            view.selection().add(index);
++                        else
++                            view.selection().remove(index);
++                    }
++                };
++                node.table_select_column = [&view, model, rows](int column, bool select) {
++                    for (int row = 0; row < rows; ++row) {
++                        auto index = model->index(row, column);
++                        if (select)
++                            view.selection().add(index);
++                        else
++                            view.selection().remove(index);
++                    }
++                };
++            }
++        }
++    }
++
+     if (is<TabWidget>(widget)) {
+         auto& tabs = static_cast<TabWidget&>(widget);
+         node.is_selection = true;
+@@ -155,6 +229,20 @@
+         if (child.is_visible())
+             node.children.append(snapshot_widget(child, include_text));
+     }
++
++    // A label immediately followed by an input is the common form layout; expose
++    // the pair as label-for / labelled-by so screen readers can announce the
++    // input's name.
++    for (size_t i = 1; i < node.children.size(); ++i) {
++        auto& label = node.children[i - 1];
++        auto& input = node.children[i];
++        if (label.role != Accessibility::Role::Label || !label.tag || !input.tag)
++            continue;
++        if (input.role != Accessibility::Role::Entry && input.role != Accessibility::Role::Text && input.role != Accessibility::Role::ComboBox && input.role != Accessibility::Role::Slider)
++            continue;
++        label.relations.append({ MUST(String::from_utf8("label-for"sv)), input.tag });
++        input.relations.append({ MUST(String::from_utf8("labelled-by"sv)), label.tag });
++    }
+     return node;
+ }
+ 
+@@ -216,4 +304,10 @@
+         s_server->notify_text_changed(&editor);
+ }
+ 
++void AccessibilityServer::notify_name_changed(Widget& widget, StringView name)
++{
++    if (s_server)
++        s_server->notify_name_changed(&widget, name);
++}
++
+ }
+diff --git a/Userland/Libraries/LibGUI/AccessibilityServer.h b/Userland/Libraries/LibGUI/AccessibilityServer.h
+--- a/Userland/Libraries/LibGUI/AccessibilityServer.h
++++ b/Userland/Libraries/LibGUI/AccessibilityServer.h
+@@ -23,6 +23,7 @@
+ 
+     static void notify_state_changed(Widget&, StringView state, bool enabled);
+     static void notify_text_changed(TextEditor&);
++    static void notify_name_changed(Widget&, StringView);
+ };
+ 
+ }
+diff --git a/Userland/Libraries/LibGUI/AbstractButton.cpp b/Userland/Libraries/LibGUI/AbstractButton.cpp
+--- a/Userland/Libraries/LibGUI/AbstractButton.cpp
++++ b/Userland/Libraries/LibGUI/AbstractButton.cpp
+@@ -9,6 +9,7 @@
+ #include <AK/JsonObject.h>
+ #include <LibCore/Timer.h>
+ #include <LibGUI/AbstractButton.h>
++#include <LibGUI/AccessibilityServer.h>
+ #include <LibGUI/Painter.h>
+ #include <LibGUI/Window.h>
+ #include <LibGfx/Palette.h>
+@@ -40,6 +41,7 @@
+         return;
+     m_text = move(text);
+     update();
++    AccessibilityServer::notify_name_changed(*this, m_text);
+ }
+ 
+ void AbstractButton::set_checked(bool checked, AllowCallback allow_callback)
+diff --git a/Userland/Libraries/LibGUI/Label.cpp b/Userland/Libraries/LibGUI/Label.cpp
+--- a/Userland/Libraries/LibGUI/Label.cpp
++++ b/Userland/Libraries/LibGUI/Label.cpp
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <AK/Utf8View.h>
++#include <LibGUI/AccessibilityServer.h>
+ #include <LibGUI/Label.h>
+ #include <LibGUI/Painter.h>
+ #include <LibGfx/Bitmap.h>
+@@ -51,6 +52,7 @@
+         size_to_fit();
+     update();
+     did_change_text();
++    AccessibilityServer::notify_name_changed(*this, m_text);
+ }
+ 
+ Gfx::IntRect Label::text_rect() const
