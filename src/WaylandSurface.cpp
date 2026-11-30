@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -458,53 +459,120 @@ void WaylandClient::purge_released_buffers(Vector<NonnullOwnPtr<BufferRecord>>& 
     buffers = move(kept);
 }
 
-void WaylandClient::purge_released_buffers(WindowSurface& window_surface)
-{
-    purge_released_buffers(window_surface.buffers);
-    purge_released_buffers(window_surface.menubar_buffers);
-}
-
-void WaylandClient::bind_bitmap(wl_surface* surface, Core::AnonymousBuffer const& buffer, Gfx::Bitmap const& bitmap, Vector<NonnullOwnPtr<BufferRecord>>& buffers, Vector<Gfx::IntRect> const* damage)
+void WaylandClient::attach_buffer(wl_surface* surface, int client_fd, int buffer_width, int buffer_height, int stride, u32 format,
+    int buffer_scale, Gfx::IntSize logical_size, Vector<NonnullOwnPtr<BufferRecord>>& buffers, Vector<Gfx::IntRect> const* damage)
 {
     MutexLocker locker(m_mutex);
     if (!m_shm)
         return;
-    int fd = dup(buffer.fd());
-    if (fd < 0)
+
+    struct stat stat_buffer { };
+    if (::fstat(client_fd, &stat_buffer) != 0)
         return;
-    int stride = bitmap.pitch();
-    auto* pool = wl_shm_create_pool(m_shm, fd, static_cast<int>(stride) * bitmap.physical_height());
-    if (!pool) {
-        close(fd);
-        return;
+    u64 const device = static_cast<u64>(stat_buffer.st_dev);
+    u64 const inode = static_cast<u64>(stat_buffer.st_ino);
+
+    // A window alternates between its two backing stores, so the steady state is
+    // two records and every frame reuses one. Reusing the wl_buffer matters on
+    // both sides: no pool/fd/buffer churn here, and the compositor keeps the
+    // buffer it already imported instead of mapping it again.
+    wl_buffer* wl_buf = nullptr;
+    bool identity_seen = false;
+    for (auto& record : buffers) {
+        if (record->backing_device != device || record->backing_inode != inode)
+            continue;
+        identity_seen = true;
+        if (!record->released || record->width != buffer_width || record->height != buffer_height
+            || record->stride != stride || record->format != format)
+            continue;
+        record->released = false;
+        wl_buf = record->buffer;
+        break;
     }
-    auto format = bitmap.format() == Gfx::BitmapFormat::BGRA8888 ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
-    auto* wl_buf = wl_shm_pool_create_buffer(pool, 0, bitmap.physical_width(), bitmap.physical_height(), stride, format);
+
     if (!wl_buf) {
+        // A backing store we have never presented replaces the previous
+        // generation (a resize, or a composed buffer reallocated): drop that
+        // generation's released buffers now, so a resize cannot pin an old
+        // full-size window behind the cache.
+        if (!identity_seen) {
+            for (size_t i = 0; i < buffers.size();) {
+                if (!buffers[i]->released) {
+                    ++i;
+                    continue;
+                }
+                wl_buffer_destroy(buffers[i]->buffer);
+                buffers.remove(i);
+            }
+        }
+
+        int const fd = dup(client_fd);
+        if (fd < 0)
+            return;
+        auto* pool = wl_shm_create_pool(m_shm, fd, stride * buffer_height);
+        if (!pool) {
+            close(fd);
+            return;
+        }
+        wl_buf = wl_shm_pool_create_buffer(pool, 0, buffer_width, buffer_height, stride, format);
+        if (!wl_buf) {
+            wl_shm_pool_destroy(pool);
+            close(fd);
+            return;
+        }
+        // Flush so the pool's fd is transferred before we close our copy.
+        wl_display_flush(m_display);
         wl_shm_pool_destroy(pool);
         close(fd);
-        return;
+
+        auto record = make<BufferRecord>();
+        record->buffer = wl_buf;
+        record->backing_device = device;
+        record->backing_inode = inode;
+        record->width = buffer_width;
+        record->height = buffer_height;
+        record->stride = stride;
+        record->format = format;
+        wl_buffer_add_listener(wl_buf, &s_buffer_listener, record.ptr());
+        buffers.append(move(record));
+
+        // Bound the cache even when a client cycles through more backing stores
+        // than the usual two.
+        while (buffers.size() > 4) {
+            bool removed = false;
+            for (size_t i = 0; i < buffers.size(); ++i) {
+                if (!buffers[i]->released)
+                    continue;
+                wl_buffer_destroy(buffers[i]->buffer);
+                buffers.remove(i);
+                removed = true;
+                break;
+            }
+            if (!removed)
+                break;
+        }
     }
-    // A HiDPI-scaled bitmap carries its scale; present the physical buffer and let
-    // the compositor map it back to logical size via buffer_scale.
-    if (bitmap.scale() > 1)
-        wl_surface_set_buffer_scale(surface, bitmap.scale());
+
+    // A HiDPI-scaled buffer is presented at its physical size; buffer_scale maps
+    // it back to the logical size on the surface.
+    wl_surface_set_buffer_scale(surface, buffer_scale);
     wl_surface_attach(surface, wl_buf, 0, 0);
     if (damage && !damage->is_empty()) {
-        for (auto const& rect : *damage)
-            wl_surface_damage(surface, rect.x(), rect.y(), rect.width(), rect.height());
+        for (auto const& rect : *damage) {
+            auto clipped = rect.intersected({ 0, 0, logical_size.width(), logical_size.height() });
+            if (!clipped.is_empty())
+                wl_surface_damage(surface, clipped.x(), clipped.y(), clipped.width(), clipped.height());
+        }
     } else {
-        wl_surface_damage(surface, 0, 0, bitmap.width(), bitmap.height());
+        wl_surface_damage(surface, 0, 0, logical_size.width(), logical_size.height());
     }
-    // Flush so the pool's fd is transferred before we close our copy.
-    wl_display_flush(m_display);
-    wl_shm_pool_destroy(pool);
-    close(fd);
+}
 
-    auto record = make<BufferRecord>();
-    record->buffer = wl_buf;
-    wl_buffer_add_listener(wl_buf, &s_buffer_listener, record.ptr());
-    buffers.append(move(record));
+void WaylandClient::bind_bitmap(wl_surface* surface, Core::AnonymousBuffer const& buffer, Gfx::Bitmap const& bitmap, Vector<NonnullOwnPtr<BufferRecord>>& buffers, Vector<Gfx::IntRect> const* damage)
+{
+    auto format = bitmap.format() == Gfx::BitmapFormat::BGRA8888 ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
+    attach_buffer(surface, buffer.fd(), bitmap.physical_width(), bitmap.physical_height(), bitmap.pitch(), format, bitmap.scale(),
+        { bitmap.width(), bitmap.height() }, buffers, damage);
 }
 
 void WaylandClient::add_window_damage(i32 window_id, Vector<Gfx::IntRect> const& rects)
@@ -1603,46 +1671,12 @@ void WaylandClient::present_direct(WindowSurface& window_surface, int client_fd,
         }
     }
 
-    int fd = dup(client_fd);
-    if (fd < 0)
-        return;
-
-    auto* pool = wl_shm_create_pool(m_shm, fd, static_cast<int>(pitch) * size.height());
-    if (!pool) {
-        close(fd);
-        return;
-    }
-
     auto format = has_alpha ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
-    wl_surface_set_buffer_scale(window_surface.surface, scale);
-    auto* buffer = wl_shm_pool_create_buffer(pool, 0, display_width, display_height, pitch, format);
-    if (!buffer) {
-        wl_shm_pool_destroy(pool);
-        close(fd);
-        return;
-    }
-
     request_frame_callback(window_surface);
-    wl_surface_attach(window_surface.surface, buffer, 0, 0);
-    if (full_damage) {
-        wl_surface_damage(window_surface.surface, 0, 0, visible_size.width(), visible_size.height());
-    } else {
-        for (auto const& rect : damage) {
-            auto clipped = rect.intersected({ 0, 0, visible_size.width(), visible_size.height() });
-            if (!clipped.is_empty())
-                wl_surface_damage(window_surface.surface, clipped.x(), clipped.y(), clipped.width(), clipped.height());
-        }
-    }
+    attach_buffer(window_surface.surface, client_fd, display_width, display_height, pitch, format, scale, visible_size,
+        window_surface.buffers, full_damage ? nullptr : &damage);
     wl_surface_commit(window_surface.surface);
     wl_display_flush(m_display);
-
-    wl_shm_pool_destroy(pool);
-    close(fd);
-
-    auto record = make<BufferRecord>();
-    record->buffer = buffer;
-    wl_buffer_add_listener(buffer, &s_buffer_listener, record.ptr());
-    window_surface.buffers.append(move(record));
 
     trace("LibWM/Wayland: presented window {} ({}x{})", window_surface.window_id, visible_size.width(), visible_size.height());
 }
@@ -1662,8 +1696,6 @@ void WaylandClient::commit_window_content(WindowSurface& window_surface, int cli
             wp_viewport_set_destination(window_surface.viewport, -1, -1);
         window_surface.stretch_active = false;
     }
-
-    purge_released_buffers(window_surface);
 
     Vector<Gfx::IntRect> damage = move(window_surface.damage);
     window_surface.damage.clear();

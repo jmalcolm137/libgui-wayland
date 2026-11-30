@@ -276,6 +276,17 @@ public:
     struct BufferRecord {
         wl_buffer* buffer { nullptr };
         bool released { false };
+        // The backing store's identity (from fstat) and geometry. A released
+        // record with the same identity can be re-attached for the next frame
+        // instead of allocating a new shm pool and wl_buffer: the compositor
+        // then keeps its imported buffer (and mapping) instead of importing a
+        // fresh one every frame.
+        u64 backing_device { 0 };
+        u64 backing_inode { 0 };
+        int width { 0 };
+        int height { 0 };
+        int stride { 0 };
+        u32 format { 0 };
     };
 
     // Wayland event dispatch (registered on the owning event loop).
@@ -576,9 +587,10 @@ private:
     static void draw_inset_image(WindowSurface const&, Gfx::Bitmap& destination, Gfx::IntRect rect);
     Popup* find_popup(i32 popup_id);
     i32 popup_id_for_surface(wl_surface*) const;
-    void purge_released_buffers(WindowSurface&);
-    void purge_released_buffers(Popup&);
     static void purge_released_buffers(Vector<NonnullOwnPtr<BufferRecord>>&);
+    // Attach a backing store to `surface`, reusing a released wl_buffer for the
+    // same memory when possible (see BufferRecord).
+    void attach_buffer(wl_surface*, int client_fd, int buffer_width, int buffer_height, int stride, u32 format, int buffer_scale, Gfx::IntSize logical_size, Vector<NonnullOwnPtr<BufferRecord>>&, Vector<Gfx::IntRect> const* damage);
     void bind_bitmap(wl_surface*, Core::AnonymousBuffer const&, Gfx::Bitmap const&, Vector<NonnullOwnPtr<BufferRecord>>&, Vector<Gfx::IntRect> const* damage = nullptr);
     void request_display_link_frame();
 

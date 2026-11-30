@@ -77,8 +77,11 @@ check "Help: menubar click opened a popup"        "grep -q 'popup .* created' '$
 check "Help: About activated an item"             "grep -q 'menu item activated' '$RUNTIME/about.app.log'"
 check "Help: About opened a second window"        "[[ \$(grep -c 'create_window' '$RUNTIME/about.app.log') -ge 2 ]]"
 # The app runs until the compositor's timeout closes the connection; a dialog
-# left open must not have quit it early (a crash would also be non-zero).
-check "Help: app stayed until the compositor closed" "grep -q 'the compositor closed the connection' '$RUNTIME/about.app.log' && [[ $CASE_EXIT -eq 0 || $CASE_EXIT -eq 124 ]]"
+# left open must not have quit it early. LibWM exits 1 when it loses the
+# compositor (0dcf465), so the trace line is what proves it stayed -- the exit
+# status alone no longer distinguishes that from a crash. 124 is the outer
+# timeout, if the app outlived the compositor.
+check "Help: app stayed until the compositor closed" "grep -q 'the compositor closed the connection' '$RUNTIME/about.app.log' && [[ $CASE_EXIT -eq 0 || $CASE_EXIT -eq 1 || $CASE_EXIT -eq 124 ]]"
 
 # Keyboard navigation: F10 opens the first menu, Down selects Quit, Enter runs it.
 cat > "$RUNTIME/kbd.input" <<'EOF'

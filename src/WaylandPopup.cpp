@@ -88,11 +88,6 @@ i32 WaylandClient::popup_id_for_surface(wl_surface* surface) const
     return -1;
 }
 
-void WaylandClient::purge_released_buffers(Popup& popup)
-{
-    purge_released_buffers(popup.buffers);
-}
-
 void WaylandClient::on_menu_layer_configure(zwlr_layer_surface_v1* layer_surface, Gfx::IntSize)
 {
     MutexLocker locker(m_mutex);
@@ -379,7 +374,6 @@ void WaylandClient::present_popup(i32 popup_id, Gfx::Bitmap const& source)
     auto* p = find_popup(popup_id);
     if (!p || !m_shm || source.size().is_empty())
         return;
-    purge_released_buffers(*p);
 
     size_t const bytes = source.pitch() * source.height();
     // Reuse the popup's shared buffer across hover redraws; only reallocate when
