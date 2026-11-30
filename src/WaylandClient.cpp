@@ -269,7 +269,12 @@ void WaylandClient::dispatch()
     if (m_connection_lost)
         m_connection_lost(reason);
     else
-        Core::EventLoop::current().quit(0);
+        // Losing the compositor is not the user quitting. Leave non-zero so
+        // the session supervisors (sde-shell.sh, sde-supervise-applet.sh)
+        // restart the client; they read status 0 as "it was asked to stop",
+        // which is why the Taskbar and the applets stayed dead after a
+        // compositor restart.
+        Core::EventLoop::current().quit(1);
 }
 
 void WaylandClient::add_wm_base(xdg_wm_base* wm_base)

@@ -1,16 +1,14 @@
-LibGUI/LibIPC: leave non-zero when the window manager is gone
-
-Two failures combined to kill every GUI client during a compositor restart.
+LibGUI: do not abort when the window manager is unreachable
 
 ConnectionToWindowServer::the() and ConnectionToWindowManagerServer::the()
 release_value()'d try_create()'s error, so a client that started while the
-compositor was coming up or going away aborted in a VERIFY with SIGILL (and a
-core dump). Report the error and leave non-zero instead.
+compositor was coming up or going away aborted in a VERIFY with SIGILL (and
+dumped core). Report the error and leave non-zero instead, so the session
+supervisors restart the client.
 
-ConnectionToServer::die() exits 0 when the peer goes away. The session
-supervisors read status 0 as "it was asked to stop", so the applets and the
-Taskbar stayed dead after a compositor restart. Losing the peer is a failure:
-exit 1, while still calling an application's connection-lost handler first.
+The other half of the compositor-restart failure — clients exiting 0 when the
+connection is lost — is fixed in LibWM, which owns the Wayland dispatch loop and
+quit the event loop with status 0.
 
 diff --git a/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp b/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp
 --- a/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp
@@ -62,19 +60,3 @@ diff --git a/Userland/Libraries/LibGUI/ConnectionToWindowServer.cpp b/Userland/L
      return *s_connection;
  }
  
-diff --git a/Userland/Libraries/LibIPC/ConnectionToServer.h b/Userland/Libraries/LibIPC/ConnectionToServer.h
---- a/Userland/Libraries/LibIPC/ConnectionToServer.h
-+++ b/Userland/Libraries/LibIPC/ConnectionToServer.h
-@@ -48,7 +48,11 @@
-             handler(connection_name());
-             return;
-         }
--        exit(0);
-+        // Losing the peer is a failure, not the user quitting. Exit non-zero so
-+        // the session's supervisors restart the client: they read exit status 0
-+        // as "it was asked to stop" and otherwise leave it dead (the applets all
-+        // stayed gone after a compositor restart).
-+        exit(1);
-     }
- 
-     // Names the peer in the connection-lost message (and hands it to the
