@@ -1,0 +1,80 @@
+LibGUI/LibIPC: leave non-zero when the window manager is gone
+
+Two failures combined to kill every GUI client during a compositor restart.
+
+ConnectionToWindowServer::the() and ConnectionToWindowManagerServer::the()
+release_value()'d try_create()'s error, so a client that started while the
+compositor was coming up or going away aborted in a VERIFY with SIGILL (and a
+core dump). Report the error and leave non-zero instead.
+
+ConnectionToServer::die() exits 0 when the peer goes away. The session
+supervisors read status 0 as "it was asked to stop", so the applets and the
+Taskbar stayed dead after a compositor restart. Losing the peer is a failure:
+exit 1, while still calling an application's connection-lost handler first.
+
+diff --git a/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp b/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp
+--- a/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp
++++ b/Userland/Libraries/LibGUI/ConnectionToWindowManagerServer.cpp
+@@ -15,8 +15,19 @@
+ ConnectionToWindowManagerServer& ConnectionToWindowManagerServer::the()
+ {
+     static RefPtr<ConnectionToWindowManagerServer> s_connection = nullptr;
+-    if (!s_connection)
+-        s_connection = ConnectionToWindowManagerServer::try_create().release_value_but_fixme_should_propagate_errors();
++    if (!s_connection) {
++        auto connection = ConnectionToWindowManagerServer::try_create();
++        if (connection.is_error()) {
++            // A GUI client cannot do anything useful without the window manager,
++            // but releasing the error here aborted in a VERIFY (SIGILL): every
++            // client that started while the compositor was restarting dumped
++            // core instead of reporting the failure. Leave non-zero so the
++            // session's supervisor restarts the client.
++            warnln("GUI: cannot connect to the window manager: {}", connection.error());
++            exit(1);
++        }
++        s_connection = connection.release_value();
++    }
+     return *s_connection;
+ }
+ 
+diff --git a/Userland/Libraries/LibGUI/ConnectionToWindowServer.cpp b/Userland/Libraries/LibGUI/ConnectionToWindowServer.cpp
+--- a/Userland/Libraries/LibGUI/ConnectionToWindowServer.cpp
++++ b/Userland/Libraries/LibGUI/ConnectionToWindowServer.cpp
+@@ -37,8 +37,19 @@
+ ConnectionToWindowServer& ConnectionToWindowServer::the()
+ {
+     auto& s_connection = connection_slot();
+-    if (!s_connection)
+-        s_connection = ConnectionToWindowServer::try_create().release_value_but_fixme_should_propagate_errors();
++    if (!s_connection) {
++        auto connection = ConnectionToWindowServer::try_create();
++        if (connection.is_error()) {
++            // The window server is the whole point of a GUI client, but this
++            // used to release the error into a VERIFY: a client starting while
++            // the compositor was coming up or going away died with SIGILL
++            // instead of reporting the failure. Leave non-zero so a supervisor
++            // restarts it.
++            warnln("GUI: cannot connect to the window server: {}", connection.error());
++            exit(1);
++        }
++        s_connection = connection.release_value();
++    }
+     return *s_connection;
+ }
+ 
+diff --git a/Userland/Libraries/LibIPC/ConnectionToServer.h b/Userland/Libraries/LibIPC/ConnectionToServer.h
+--- a/Userland/Libraries/LibIPC/ConnectionToServer.h
++++ b/Userland/Libraries/LibIPC/ConnectionToServer.h
+@@ -48,7 +48,11 @@
+             handler(connection_name());
+             return;
+         }
+-        exit(0);
++        // Losing the peer is a failure, not the user quitting. Exit non-zero so
++        // the session's supervisors restart the client: they read exit status 0
++        // as "it was asked to stop" and otherwise leave it dead (the applets all
++        // stayed gone after a compositor restart).
++        exit(1);
+     }
+ 
+     // Names the peer in the connection-lost message (and hands it to the
