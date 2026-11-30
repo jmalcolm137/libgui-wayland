@@ -196,10 +196,20 @@ bool WaylandClient::dispatch_until(Function<bool()> done, int timeout_ms)
             if (!m_display)
                 return false;
             // The standard multi-reader sequence: safe alongside the main
-            // thread's own dispatch, which takes the same mutex.
-            while (wl_display_prepare_read(m_display) != 0)
-                wl_display_dispatch_pending(m_display);
-            wl_display_flush(m_display);
+            // thread's own dispatch, which takes the same mutex. A failed
+            // connection makes both calls return an error forever, so the wait
+            // must end the loop instead of spinning here until the compositor
+            // comes back.
+            while (wl_display_prepare_read(m_display) != 0) {
+                if (wl_display_dispatch_pending(m_display) < 0)
+                    return false;
+                if (MonotonicTime::now() >= deadline)
+                    return false;
+            }
+            if (wl_display_flush(m_display) < 0 && errno != EAGAIN) {
+                wl_display_cancel_read(m_display);
+                return false;
+            }
         }
         auto const remaining = (deadline - MonotonicTime::now()).to_milliseconds();
         struct pollfd pfd {

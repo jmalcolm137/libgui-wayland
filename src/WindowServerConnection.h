@@ -149,7 +149,10 @@ private:
         // bubble, for example). The compositor must honour that origin instead
         // of cascading the window when it maps, so send it at creation.
         bool self_positioned { false };
-        RefPtr<Gfx::Bitmap> bitmap;
+        // The last presented backing store's geometry. The pixels themselves are
+        // mapped only when LIBWM_DUMP asks for them: see present().
+        Gfx::IntSize bitmap_size;
+        bool bitmap_has_alpha { false };
         i32 last_serial { -1 };
         // Coalesce configure-driven repaints: at most one resize+paint is in
         // flight until the client sends the next backing store.
@@ -163,7 +166,9 @@ private:
     void send_paint(Window&, Vector<Gfx::IntRect> rects);
     void request_window_resize(i32 window_id, Gfx::IntSize size);
     void flush_pending_resize(Window&);
-    void present(Window&);
+    // Diagnostic dump + trace only; the backing store is not mapped unless a dump
+    // was requested (LIBWM_DUMP).
+    void present(Window&, int client_fd, i32 pitch);
     void install_input_callbacks();
     void install_menu_callbacks();
     void update_window_menubar(i32 window_id);

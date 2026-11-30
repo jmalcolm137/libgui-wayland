@@ -338,30 +338,48 @@ void WindowServerConnection::update_window_menubar(i32 window_id)
     }
 }
 
-void WindowServerConnection::present(Window& window)
+void WindowServerConnection::present(Window& window, int client_fd, i32 pitch)
 {
-    if (!window.bitmap)
+    if (window.bitmap_size.is_empty())
         return;
 
-    if (auto dump_path = Environment::get("LIBWM_DUMP"); dump_path.has_value()) {
+    // LIBWM_DUMP is a debugging knob (the rendering tests use it to compare
+    // screenshots), so the pixels are mapped only when it is set. Keeping a
+    // Gfx::Bitmap of every present unconditionally meant an mmap()/munmap() of the
+    // whole window -- plus a dup() and a Bitmap allocation -- on every frame, in
+    // the same process that already has that buffer mapped as its backing store.
+    // That is pure churn; the dump path pays it only when someone asked for it.
+    static bool const dump_enabled = Environment::get("LIBWM_DUMP").has_value();
+    if (dump_enabled) {
+        auto dump_path = Environment::get("LIBWM_DUMP");
         auto const* path = dump_path->characters();
-        if (auto encoded = Gfx::PNGWriter::encode(*window.bitmap); !encoded.is_error()) {
-            auto bytes = encoded.release_value();
-            int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                auto const written = ::write(fd, bytes.data(), bytes.size());
-                if (written < 0)
-                    dbgln("LibWM: failed to write dump {}: {}", path, strerror(errno));
-                ::close(fd);
+        auto const format = window.bitmap_has_alpha ? Gfx::BitmapFormat::BGRA8888 : Gfx::BitmapFormat::BGRx8888;
+        size_t const bytes = static_cast<size_t>(pitch) * static_cast<size_t>(window.bitmap_size.height());
+        int const fd = ::dup(client_fd);
+        if (fd >= 0) {
+            auto buffer = Core::AnonymousBuffer::create_from_anon_fd(fd, bytes);
+            if (buffer.is_error()) {
+                dbgln("LibWM: PNG dump could not map the backing store: {}", buffer.error());
+            } else if (auto bitmap = Gfx::Bitmap::create_with_anonymous_buffer(format, buffer.release_value(), window.bitmap_size, 1); bitmap.is_error()) {
+                dbgln("LibWM: PNG dump could not create a bitmap: {}", bitmap.error());
+            } else if (auto encoded = Gfx::PNGWriter::encode(*bitmap.value()); encoded.is_error()) {
+                dbgln("LibWM: PNG encode failed: {}", encoded.error());
+            } else {
+                auto encoded_bytes = encoded.release_value();
+                int const out = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (out >= 0) {
+                    auto const written = ::write(out, encoded_bytes.data(), encoded_bytes.size());
+                    if (written < 0)
+                        dbgln("LibWM: failed to write dump {}: {}", path, strerror(errno));
+                    ::close(out);
+                }
+                trace("LibWM: dumped window {} ({}x{}) to {}", window.id, window.bitmap_size.width(), window.bitmap_size.height(), path);
             }
-            trace("LibWM: dumped window {} ({}x{}) to {}", window.id, window.bitmap->width(), window.bitmap->height(), path);
-        } else {
-            dbgln("LibWM: PNG encode failed: {}", encoded.error());
         }
     }
 
     trace("LibWM: window {} presented ({}x{}, serial {}, alpha={})",
-        window.id, window.bitmap->width(), window.bitmap->height(), window.last_serial, window.bitmap->has_alpha_channel());
+        window.id, window.bitmap_size.width(), window.bitmap_size.height(), window.last_serial, window.bitmap_has_alpha);
 }
 
 void WindowServerConnection::create_window(i32 window_id, i32, Gfx::IntRect const& rect, bool auto_position, bool has_alpha_channel, bool, bool, bool resizable, bool fullscreen, bool frameless, bool, float alpha_hit_threshold, Gfx::IntSize, Gfx::IntSize, Gfx::IntSize minimum_size, Optional<Gfx::IntSize> const&, i32 window_type, i32 window_mode, ByteString const& title, i32 parent_window_id, Gfx::IntRect const& launch_origin_rect)
@@ -546,28 +564,10 @@ void WindowServerConnection::set_window_backing_store(i32 window_id, i32, i32 pi
     if (size.is_empty())
         return;
 
-    auto format = has_alpha_channel ? Gfx::BitmapFormat::BGRA8888 : Gfx::BitmapFormat::BGRx8888;
-    size_t bytes = static_cast<size_t>(pitch) * static_cast<size_t>(size.height());
-
-    int dupfd = ::dup(anon_file.fd());
-    if (dupfd < 0)
-        return;
-
-    auto buffer = Core::AnonymousBuffer::create_from_anon_fd(dupfd, bytes);
-    if (buffer.is_error()) {
-        dbgln("LibWM: failed to map backing store: {}", buffer.error());
-        return;
-    }
-
-    auto bitmap = Gfx::Bitmap::create_with_anonymous_buffer(format, buffer.release_value(), size, 1);
-    if (bitmap.is_error()) {
-        dbgln("LibWM: failed to create bitmap: {}", bitmap.error());
-        return;
-    }
-
-    w->bitmap = bitmap.release_value();
+    w->bitmap_size = size;
+    w->bitmap_has_alpha = has_alpha_channel;
     w->last_serial = serial;
-    present(*w);
+    present(*w, anon_file.fd(), pitch);
     WaylandClient::the().attach_and_commit(window_id, anon_file.fd(), size, visible_size, pitch, has_alpha_channel);
 }
 
