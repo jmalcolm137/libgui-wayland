@@ -1,0 +1,18 @@
+diff --git a/Userland/Libraries/LibGUI/TextEditor.cpp b/Userland/Libraries/LibGUI/TextEditor.cpp
+--- a/Userland/Libraries/LibGUI/TextEditor.cpp
++++ b/Userland/Libraries/LibGUI/TextEditor.cpp
+@@ -94,7 +94,13 @@
+     m_cut_action->set_enabled(false);
+     m_copy_action->set_enabled(false);
+     m_paste_action = CommonActions::make_paste_action([&](auto&) { paste(); }, this);
+-    m_paste_action->set_enabled(is_editable() && Clipboard::the().fetch_mime_type().starts_with("text/"sv));
++    // Do not read the clipboard here. Fetching it is a synchronous IPC round
++    // trip to the clipboard server (and can block for seconds behind a stuck
++    // clipboard owner); text boxes are constructed while opening tabs, so that
++    // stall was paid by the UI. Start enabled for editable editors and let
++    // clipboard_content_did_change() refine the state when the clipboard
++    // actually changes.
++    m_paste_action->set_enabled(is_editable());
+     if (is_multi_line()) {
+         m_go_to_line_or_column_action = Action::create(
+             "Go to Line/Column...", { Mod_Ctrl, Key_L }, MUST(Gfx::Bitmap::load_from_uri("resource://icons/16x16/go-to.png"sv)), [this](auto&) {
