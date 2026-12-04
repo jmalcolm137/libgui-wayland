@@ -1325,9 +1325,30 @@ void WaylandSeat::apply_cursor_bitmap(RefPtr<Gfx::Bitmap> const& bitmap, Gfx::In
     if (wrapped.is_error())
         return;
     auto& upload = *wrapped.value();
-    size_t const row_bytes = static_cast<size_t>(bitmap->width()) * sizeof(u32);
-    for (int y = 0; y < bitmap->height(); ++y)
-        memcpy(upload.scanline(y), bitmap->scanline(y), row_bytes);
+    // Wayland cursor surfaces are premultiplied ARGB. Serenity bitmaps loaded
+    // from the resource PNGs keep non-premultiplied colour in fully transparent
+    // pixels (the cursor art has a transparent white right-hand column). Copying
+    // those bytes straight into the cursor buffer makes the compositor's software
+    // cursor draw that column as an opaque white line beside the pointer. Copy
+    // with the alpha applied so transparent pixels carry no colour.
+    for (int y = 0; y < bitmap->height(); ++y) {
+        auto const* source = reinterpret_cast<u32 const*>(bitmap->scanline(y));
+        auto* destination = reinterpret_cast<u32*>(upload.scanline(y));
+        for (int x = 0; x < bitmap->width(); ++x) {
+            u32 const pixel = source[x];
+            u32 const alpha = pixel >> 24;
+            if (alpha == 0) {
+                destination[x] = 0;
+            } else if (alpha == 0xff) {
+                destination[x] = pixel;
+            } else {
+                u32 const blue = ((pixel & 0xff) * alpha + 127) / 255;
+                u32 const green = (((pixel >> 8) & 0xff) * alpha + 127) / 255;
+                u32 const red = (((pixel >> 16) & 0xff) * alpha + 127) / 255;
+                destination[x] = (alpha << 24) | (red << 16) | (green << 8) | blue;
+            }
+        }
+    }
 
     m_client.bind_bitmap(m_state.cursor_surface, buffer.value(), upload, m_state.cursor_buffers);
     wl_surface_commit(m_state.cursor_surface);
