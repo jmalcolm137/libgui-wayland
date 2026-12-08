@@ -1,0 +1,15 @@
+diff --git a/Userland/Libraries/LibGUI/FileIconProvider.cpp b/Userland/Libraries/LibGUI/FileIconProvider.cpp
+--- a/Userland/Libraries/LibGUI/FileIconProvider.cpp
++++ b/Userland/Libraries/LibGUI/FileIconProvider.cpp
+@@ -169,7 +169,10 @@
+ // app-display-settings.png).
+ static ByteString app_icon_resource_name(StringView executable_path)
+ {
+-    auto name = LexicalPath { executable_path }.basename();
++    // LexicalPath::basename() returns a StringView into the LexicalPath;
++    // keep the owner alive or the view dangles past this statement.
++    LexicalPath const lexical_path { executable_path };
++    auto name = lexical_path.basename();
+ 
+     // Most settings apps are named <Thing>Settings, but the resource bundle
+     // names their icons after the thing (and a few have a different name), so
