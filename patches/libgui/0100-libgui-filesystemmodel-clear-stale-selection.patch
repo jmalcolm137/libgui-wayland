@@ -1,0 +1,22 @@
+diff --git a/Userland/Libraries/LibGUI/FileSystemModel.cpp b/Userland/Libraries/LibGUI/FileSystemModel.cpp
+--- a/Userland/Libraries/LibGUI/FileSystemModel.cpp
++++ b/Userland/Libraries/LibGUI/FileSystemModel.cpp
+@@ -373,6 +373,8 @@
+ 
+ void FileSystemModel::update_node_on_selection(ModelIndex const& index, bool const selected)
+ {
++    if (!index.is_valid())
++        return;
+     Node& node = const_cast<Node&>(this->node(index));
+     node.set_selected(selected);
+ }
+@@ -396,6 +398,9 @@
+ void FileSystemModel::invalidate()
+ {
+     m_root = adopt_own(*new Node(*this));
++    // FileManager keeps a model index from the tree view between updates; a
++    // node from the old tree must not be written through after this invalidate.
++    m_previously_selected_index = {};
+ 
+     if (!m_root_path.has_value())
+         m_root->m_parent_of_root = true;
