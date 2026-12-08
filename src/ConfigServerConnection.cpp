@@ -66,7 +66,10 @@ void ConfigServerConnection::ensure_watching_config_directory()
     m_file_watcher->on_change = [this](Core::FileWatcherEvent const& event) {
         if (event.type == Core::FileWatcherEvent::Type::Invalid)
             return;
-        auto name = LexicalPath(event.event_path).basename();
+        // LexicalPath::basename() returns a StringView into the LexicalPath;
+        // keep the owner alive or the view dangles past this statement.
+        LexicalPath const lexical_path { event.event_path };
+        auto name = lexical_path.basename();
         if (!name.ends_with(".ini"sv))
             return;
         auto domain_name = name.substring_view(0, name.length() - 4).to_byte_string();

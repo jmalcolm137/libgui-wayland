@@ -81,7 +81,9 @@ ErrorOr<Core::AnonymousBuffer> load_theme_with_bundled_fallback(ByteString const
     // theme. Loading the bundled copy of the same theme by name keeps the palette
     // correct in and out of a sandbox. If the desktop has a custom theme we do
     // not ship, fall back to its path.
-    auto basename = LexicalPath(path).basename();
+    // LexicalPath::basename() returns a StringView into it; keep the owner alive.
+    LexicalPath const lexical_path { path };
+    auto basename = lexical_path.basename();
     auto bundled = ByteString::formatted("{}/themes/{}", LibWM::Environment::resource_root(), basename);
     if (auto buffer = Gfx::load_system_theme(bundled, scheme); !buffer.is_error())
         return buffer;
