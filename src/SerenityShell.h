@@ -64,15 +64,6 @@ public:
     // shows it; clients read it back from the `wallpaper.file` host setting.
     void set_host_wallpaper(Gfx::Bitmap const*);
 
-    // The Magnifier asks for a region of the screen; the compositor pushes it
-    // back asynchronously, and captured_bitmap() returns the most recent one so
-    // a capture never blocks the caller.
-    RefPtr<Gfx::Bitmap> captured_bitmap() const;
-    void request_capture(Gfx::IntRect const&);
-    // Capture `region` and wait for it (up to `timeout_ms`), dispatching Wayland
-    // on the calling thread. Null without the protocol or on timeout.
-    RefPtr<Gfx::Bitmap> capture_now(Gfx::IntRect const&, int timeout_ms);
-
     // Runs after the compositor delivers a new set of host settings. Owned like
     // the display-link callback: installed only if unset, cleared only by `owner`.
     void set_host_settings_changed_callback(void* owner, Function<void()>);
@@ -83,21 +74,18 @@ public:
     void set_toplevel_position_callback(Function<void(i32 window_id, Gfx::IntPoint position)>);
 
     // --- per-window chrome ---
-    // Returns null without the protocol. Window mode and launch origin apply to
-    // xdg toplevels; layer surfaces pass nothing and only get position reports.
-    serenity_toplevel* create_toplevel(wl_surface*, Optional<i32> window_mode = {}, Gfx::IntRect const& launch_origin = {});
+    // Returns null without the protocol. Launch origin applies to xdg toplevels;
+    // layer surfaces pass nothing and only get position reports.
+    serenity_toplevel* create_toplevel(wl_surface*, Gfx::IntRect const& launch_origin = {});
     void destroy_toplevel(serenity_toplevel*);
     static bool supports_menubar_inset(serenity_toplevel const*);
     void set_menubar_inset(serenity_toplevel*, int inset);
     void set_always_on_top(serenity_toplevel*, bool);
-    void set_frameless(serenity_toplevel*, bool);
     void set_position(serenity_toplevel*, Gfx::IntPoint);
-    void set_icon(serenity_toplevel*, Gfx::Bitmap const*);
 
     // --- protocol events (called from the listeners in SerenityShell.cpp) ---
     void on_host_config(u32 workspace_rows, u32 workspace_columns, double accel_min, double accel_max, u32 scroll_step_min, int double_click_min, int double_click_max);
     void on_host_settings(StringView blob);
-    void on_captured(u32 serial, i32 width, i32 height, i32 pitch, u32 format, i32 fd);
     void on_dismiss_menus();
     void on_menubar_visibility(serenity_toplevel*, bool visible);
     void on_toplevel_position(serenity_toplevel*, i32 x, i32 y);
@@ -108,9 +96,6 @@ private:
 
     HostConfig m_host_config;
     HashMap<ByteString, ByteString> m_host_settings;
-    RefPtr<Gfx::Bitmap> m_captured;
-    u32 m_capture_serial { 0 };
-    u32 m_captured_serial { 0 };
 
     Function<void()> m_host_settings_changed;
     void* m_host_settings_changed_owner { nullptr };

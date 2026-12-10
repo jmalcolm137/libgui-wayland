@@ -262,7 +262,7 @@ check "key repeat: stops at key release"          "! awk '/key up code_point=97/
 check "touch: first touch became a mouse press"    "grep -q 'mouse down at 160,120 button 1' '$RUNTIME/touch-app.log'"
 check "touch: drag position reached the release"   "grep -q 'mouse up at 165,125 button 1' '$RUNTIME/touch-app.log'"
 check "touch: shim received wl_touch"              "grep -q 'touch down on window .* at 160,120' '$RUNTIME/touch-app.log'"
-check "window icon falls back without xdg-toplevel-icon" "grep -q 'no xdg-toplevel-icon manager; window .* icon via serenity-window' '$RUNTIME/app.log'"
+check "window icon handled without xdg-toplevel-icon" "grep -q 'no xdg-toplevel-icon manager; window .* icon not sent' '$RUNTIME/app.log'"
 check "frame captured to PNG"                    "[[ -s '$FRAME_OUT' ]]"
 
 if grep -q 'captured' "$RUNTIME/hc.log"; then

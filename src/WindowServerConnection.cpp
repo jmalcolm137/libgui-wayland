@@ -8,6 +8,7 @@
 #include "Environment.h"
 #include "ScreenshotPortal.h"
 #include "SerenityShell.h"
+#include "WaylandCapture.h"
 #include "WaylandClient.h"
 #include "WaylandSeat.h"
 #include "WaylandDataDevice.h"
@@ -773,7 +774,7 @@ Messages::WindowServer::GetColorUnderCursorResponse WindowServerConnection::get_
     // One pixel at the pointer, captured directly when the compositor offers it.
     // The ColourPicker asks once, so wait for the answer rather than returning the
     // previous frame.
-    if (auto direct = wayland.serenity_shell().capture_now({ position, { 1, 1 } }, 1000))
+    if (auto direct = wayland.capture().capture_now({ position, { 1, 1 } }, 1000))
         return Messages::WindowServer::GetColorUnderCursorResponse { direct->get_pixel({ 0, 0 }) };
     if (auto bitmap = ScreenshotPortal::the().capture(1000)) {
         auto const screen_size = wayland.outputs().screen_size();
@@ -815,15 +816,15 @@ RefPtr<Gfx::Bitmap> portal_capture_for(Gfx::IntRect const& region)
     return cropped.release_value();
 }
 
-// Accessibility: the Magnifier's capture. Prefer the compositor's own capture
-// (requested asynchronously, painted on the next display-link tick); on a
-// compositor without serenity-window fall back to the Screenshot portal.
+// Accessibility: the Magnifier's capture. Prefer standard
+// ext-image-copy-capture-v1 (requested asynchronously, painted on the next
+// display-link tick); fall back to the Screenshot portal otherwise.
 Gfx::ShareableBitmap capture_around(Gfx::IntSize size, Gfx::IntPoint location)
 {
     auto& wayland = WaylandClient::the();
     Gfx::IntRect const region { { location.x() - size.width() / 2, location.y() - size.height() / 2 }, size };
-    wayland.serenity_shell().request_capture(region);
-    if (auto bitmap = wayland.serenity_shell().captured_bitmap())
+    wayland.capture().request_capture(region);
+    if (auto bitmap = wayland.capture().captured_bitmap())
         return bitmap->to_shareable_bitmap();
     if (auto bitmap = portal_capture_for(region))
         return bitmap->to_shareable_bitmap();
@@ -843,12 +844,12 @@ Messages::WindowServer::GetScreenBitmapAroundLocationResponse WindowServerConnec
 
 Messages::WindowServer::GetScreenBitmapResponse WindowServerConnection::get_screen_bitmap(Optional<Gfx::IntRect> const& rect, Optional<u32> const&)
 {
-    // A screenshot (the `shot` utility). Prefer the compositor's own capture
-    // (serenity-window): unlike the Magnifier's capture this one waits for it.
-    // Elsewhere the standard Screenshot portal is the portable route.
+    // A screenshot (the `shot` utility). Prefer standard
+    // ext-image-copy-capture-v1: unlike the Magnifier's capture this one waits
+    // for it. Elsewhere the standard Screenshot portal is the portable route.
     auto& wayland = WaylandClient::the();
     Gfx::IntRect const region = rect.value_or(Gfx::IntRect { {}, wayland.outputs().screen_size() });
-    if (auto bitmap = wayland.serenity_shell().capture_now(region, 2000))
+    if (auto bitmap = wayland.capture().capture_now(region, 2000))
         return bitmap->to_shareable_bitmap();
     if (auto bitmap = portal_capture_for(region))
         return bitmap->to_shareable_bitmap();

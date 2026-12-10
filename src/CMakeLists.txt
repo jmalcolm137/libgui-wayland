@@ -46,6 +46,7 @@ add_library(LibWM SHARED
     ScreenshotPortal.cpp
     SerenityShell.cpp
     WaylandActivation.cpp
+    WaylandCapture.cpp
     WaylandClient.cpp
     WaylandDataDevice.cpp
     WaylandInputObservation.cpp
@@ -93,8 +94,16 @@ libwm_wayland_protocol(LibWM fractional-scale-v1 "${WAYLAND_PROTOCOLS_DIR}/stagi
 libwm_wayland_protocol(LibWM text-input-unstable-v3 "${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v3.xml")
 libwm_wayland_protocol(LibWM xdg-decoration "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml")
 libwm_wayland_protocol(LibWM xdg-output "${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml")
-# xdg_toplevel_icon_v1: the standard window icon (instead of serenity-window's).
+# xdg_toplevel_icon_v1: the standard window icon.
 libwm_wayland_protocol(LibWM xdg-toplevel-icon-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml")
+# xdg_dialog_v1: modal dialog hints (SerenityOS WindowMode::Blocking).
+libwm_wayland_protocol(LibWM xdg-dialog-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-dialog/xdg-dialog-v1.xml")
+# ext-image-copy-capture-v1 + ext-image-capture-source-v1: standard screen
+# capture (Magnifier, shot, ColourPicker). ext-foreign-toplevel-list-v1 is
+# needed for the interface symbol referenced by ext-image-capture-source-v1.
+libwm_wayland_protocol(LibWM ext-foreign-toplevel-list-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml")
+libwm_wayland_protocol(LibWM ext-image-capture-source-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml")
+libwm_wayland_protocol(LibWM ext-image-copy-capture-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml")
 # wp_pointer_warp_v1: move the pointer to a location on one of our surfaces
 # (Serenity's set_global_cursor_position, e.g. the Taskbar).
 libwm_wayland_protocol(LibWM pointer-warp-v1 "${WAYLAND_PROTOCOLS_DIR}/staging/pointer-warp/pointer-warp-v1.xml")

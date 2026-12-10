@@ -39,16 +39,10 @@ static void manager_dismiss_menus(void* data, serenity_window_manager*)
     static_cast<SerenityShell*>(data)->on_dismiss_menus();
 }
 
-static void manager_captured(void* data, serenity_window_manager*, uint32_t serial, int32_t width, int32_t height, int32_t pitch, uint32_t format, int32_t fd)
-{
-    static_cast<SerenityShell*>(data)->on_captured(serial, width, height, pitch, format, fd);
-}
-
 static serenity_window_manager_listener const s_manager_listener = {
     .host_settings = manager_host_settings,
     .dismiss_menus = manager_dismiss_menus,
     .host_config = manager_host_config,
-    .captured = manager_captured,
 };
 
 // --- serenity_toplevel --------------------------------------------------------
@@ -67,30 +61,6 @@ static serenity_toplevel_listener const s_toplevel_listener = {
     .menubar_visibility = toplevel_menubar_visibility,
     .position = toplevel_position,
 };
-
-// Copy a compositor-provided shm image (wallpaper, capture) into a Bitmap and
-// close the fd.
-static RefPtr<Gfx::Bitmap> bitmap_from_fd(i32 width, i32 height, i32 pitch, u32 format, i32 fd)
-{
-    RefPtr<Gfx::Bitmap> result;
-    if (fd >= 0 && width > 0 && height > 0 && pitch > 0) {
-        auto const size = static_cast<size_t>(pitch) * static_cast<size_t>(height);
-        auto* mapped = mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0);
-        if (mapped != MAP_FAILED) {
-            if (auto bitmap = Gfx::Bitmap::create(static_cast<Gfx::BitmapFormat>(format), { width, height }); !bitmap.is_error()) {
-                auto& created = *bitmap.value();
-                auto const row_bytes = min(static_cast<size_t>(pitch), static_cast<size_t>(created.pitch()));
-                for (int y = 0; y < height; ++y)
-                    memcpy(created.scanline(y), static_cast<u8 const*>(mapped) + static_cast<size_t>(y) * static_cast<size_t>(pitch), row_bytes);
-                result = bitmap.release_value();
-            }
-            munmap(mapped, size);
-        }
-    }
-    if (fd >= 0)
-        close(fd);
-    return result;
-}
 
 // A sealed-size memfd holding `bitmap`'s pixels, or -1.
 static int memfd_for_bitmap(char const* name, Gfx::Bitmap const& bitmap)
@@ -237,45 +207,6 @@ void SerenityShell::set_host_wallpaper(Gfx::Bitmap const* bitmap)
         close(fd);
 }
 
-RefPtr<Gfx::Bitmap> SerenityShell::captured_bitmap() const
-{
-    MutexLocker locker(m_client.m_mutex);
-    return copy_for_other_thread(m_captured.ptr());
-}
-
-void SerenityShell::request_capture(Gfx::IntRect const& region)
-{
-    MutexLocker locker(m_client.m_mutex);
-    if (!m_manager || region.is_empty())
-        return;
-    serenity_window_manager_request_capture(m_manager, ++m_capture_serial,
-        region.x(), region.y(), region.width(), region.height());
-    wl_display_flush(m_client.m_display);
-}
-
-void SerenityShell::on_captured(u32 serial, i32 width, i32 height, i32 pitch, u32 format, i32 fd)
-{
-    MutexLocker locker(m_client.m_mutex);
-    if (auto bitmap = bitmap_from_fd(width, height, pitch, format, fd))
-        m_captured = move(bitmap);
-    m_captured_serial = max(m_captured_serial, serial);
-}
-
-RefPtr<Gfx::Bitmap> SerenityShell::capture_now(Gfx::IntRect const& region, int timeout_ms)
-{
-    u32 serial = 0;
-    {
-        MutexLocker locker(m_client.m_mutex);
-        if (!m_manager || region.is_empty())
-            return nullptr;
-        serial = m_capture_serial + 1;
-    }
-    request_capture(region);
-    bool const arrived = m_client.dispatch_until([&] { return m_captured_serial >= serial; }, timeout_ms);
-    MutexLocker locker(m_client.m_mutex);
-    return arrived ? copy_for_other_thread(m_captured.ptr()) : nullptr;
-}
-
 void SerenityShell::set_dismiss_menus_callback(Function<void()> callback)
 {
     MutexLocker locker(m_client.m_mutex);
@@ -303,7 +234,7 @@ void SerenityShell::on_dismiss_menus()
 
 // --- per-window chrome ----------------------------------------------------------
 
-serenity_toplevel* SerenityShell::create_toplevel(wl_surface* surface, Optional<i32> window_mode, Gfx::IntRect const& launch_origin)
+serenity_toplevel* SerenityShell::create_toplevel(wl_surface* surface, Gfx::IntRect const& launch_origin)
 {
     MutexLocker locker(m_client.m_mutex);
     if (!m_manager || !surface)
@@ -312,8 +243,6 @@ serenity_toplevel* SerenityShell::create_toplevel(wl_surface* surface, Optional<
     if (!toplevel)
         return nullptr;
     serenity_toplevel_add_listener(toplevel, &s_toplevel_listener, this);
-    if (window_mode.has_value())
-        serenity_toplevel_set_window_mode(toplevel, static_cast<uint32_t>(*window_mode));
     if (!launch_origin.is_empty())
         serenity_toplevel_set_launch_origin(toplevel, launch_origin.x(), launch_origin.y(), launch_origin.width(), launch_origin.height());
     return toplevel;
@@ -327,7 +256,7 @@ void SerenityShell::destroy_toplevel(serenity_toplevel* toplevel)
 
 bool SerenityShell::supports_menubar_inset(serenity_toplevel const* toplevel)
 {
-    return toplevel && wl_proxy_get_version(reinterpret_cast<wl_proxy*>(const_cast<serenity_toplevel*>(toplevel))) >= 2;
+    return toplevel != nullptr;
 }
 
 void SerenityShell::set_menubar_inset(serenity_toplevel* toplevel, int inset)
@@ -342,45 +271,18 @@ void SerenityShell::set_menubar_inset(serenity_toplevel* toplevel, int inset)
 void SerenityShell::set_always_on_top(serenity_toplevel* toplevel, bool always_on_top)
 {
     MutexLocker locker(m_client.m_mutex);
-    if (!toplevel || wl_proxy_get_version(reinterpret_cast<wl_proxy*>(toplevel)) < 3)
+    if (!toplevel)
         return;
     serenity_toplevel_set_always_on_top(toplevel, always_on_top ? 1 : 0);
-    wl_display_flush(m_client.m_display);
-}
-
-void SerenityShell::set_frameless(serenity_toplevel* toplevel, bool frameless)
-{
-    MutexLocker locker(m_client.m_mutex);
-    if (!toplevel || wl_proxy_get_version(reinterpret_cast<wl_proxy*>(toplevel)) < 5)
-        return;
-    serenity_toplevel_set_frameless(toplevel, frameless ? 1 : 0);
     wl_display_flush(m_client.m_display);
 }
 
 void SerenityShell::set_position(serenity_toplevel* toplevel, Gfx::IntPoint position)
 {
     MutexLocker locker(m_client.m_mutex);
-    if (!toplevel || wl_proxy_get_version(reinterpret_cast<wl_proxy*>(toplevel)) < 6)
-        return;
-    serenity_toplevel_set_position(toplevel, position.x(), position.y());
-    wl_display_flush(m_client.m_display);
-}
-
-void SerenityShell::set_icon(serenity_toplevel* toplevel, Gfx::Bitmap const* bitmap)
-{
-    MutexLocker locker(m_client.m_mutex);
     if (!toplevel)
         return;
-    if (!bitmap || bitmap->width() <= 0 || bitmap->height() <= 0 || bitmap->pitch() <= 0) {
-        serenity_toplevel_set_icon(toplevel, 0, 0, 0, 0, -1);
-        wl_display_flush(m_client.m_display);
-        return;
-    }
-    int fd = memfd_for_bitmap("libwm-window-icon", *bitmap);
-    if (fd < 0)
-        return;
-    serenity_toplevel_set_icon(toplevel, bitmap->width(), bitmap->height(), bitmap->pitch(), 0, fd);
-    close(fd);
+    serenity_toplevel_set_position(toplevel, position.x(), position.y());
     wl_display_flush(m_client.m_display);
 }
 

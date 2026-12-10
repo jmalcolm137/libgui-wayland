@@ -79,6 +79,12 @@ Gfx::IntSize WaylandOutputs::screen_size() const
     return m_screen_size;
 }
 
+wl_output* WaylandOutputs::primary_output() const
+{
+    MutexLocker locker(m_client.m_mutex);
+    return m_primary;
+}
+
 int WaylandOutputs::output_scale() const
 {
     MutexLocker locker(m_client.m_mutex);

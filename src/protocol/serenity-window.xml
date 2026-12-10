@@ -17,10 +17,10 @@
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
     IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
     FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
-    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
-    OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-    OTHER DEALINGS IN THE SOFTWARE.
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
   </copyright>
 
   <!--
@@ -29,20 +29,21 @@
     client side is libgui-wayland's in-process WindowServer implementation
     (LibWM); applications run without it on any compositor.
 
-    The compositor owns some of the window chrome that LibWM draws into the
-    client's buffer; this protocol carries the compositor's decisions for that
-    chrome (menu bar visibility, position) and, the other way, the client's
-    window icon (set_icon), which the compositor shows in the titlebar and the
-    Alt+Tab switcher. It also carries the settings a desktop owns (host_config,
-    host_settings), so LibWM answers an application's WindowServer settings
-    requests without knowing where or how the desktop stores them.
+    Standard Wayland protocols cover icons (xdg-toplevel-icon-v1), modal
+    dialogs (xdg-dialog-v1), frameless windows (xdg-decoration-unstable-v1),
+    and screen capture (ext-image-copy-capture-v1). This protocol carries only
+    what has no standard Wayland equivalent: desktop-owned settings and
+    wallpaper (host_config, host_settings, set_host_setting, set_wallpaper),
+    layer-surface menu dismissal (dismiss_menus), and per-toplevel chrome
+    state (menubar inset/visibility, launch origin, always-on-top, and
+    absolute positioning).
 
     This file belongs to libgui-wayland. A compositor that implements it keeps a
     verbatim copy.
   -->
-  <interface name="serenity_window_manager" version="6">
+  <interface name="serenity_window_manager" version="1">
     <description summary="compositor-side window chrome control">
-      Global factory for per-toplevel chrome handles.
+      Global factory for per-toplevel chrome handles and desktop-owned settings.
     </description>
 
     <event name="host_settings">
@@ -57,7 +58,6 @@
 
         keyboard.layouts, keyboard.variant, keyboard.model, keyboard.options:
         the XKB keymap.
-
 
         cursor.theme, cursor.highlight_radius, cursor.highlight_color: the
         cursor theme name and the highlight (a radius in pixels, a #rrggbb
@@ -150,73 +150,15 @@
       <arg name="double_click_min" type="int"/>
       <arg name="double_click_max" type="int"/>
     </event>
-
-    <request name="request_capture">
-      <description summary="ask for one capture of a screen region">
-        The application is magnifying part of the screen (the SerenityOS
-        Magnifier asks through get_screen_bitmap_around_cursor/_around_location).
-        Ask for that rectangle once; the compositor answers with `captured`. It is
-        a push, not a reply: the client keeps the last capture it was sent, so a
-        capture never blocks its UI thread on a round trip.
-      </description>
-      <arg name="serial" type="uint"/>
-      <arg name="x" type="int"/>
-      <arg name="y" type="int"/>
-      <arg name="width" type="int"/>
-      <arg name="height" type="int"/>
-    </request>
-
-    <event name="captured">
-      <description summary="the pixels of a requested region">
-        Raw pixels of the most recent request_capture: format is a wl_shm value
-        (0 = ARGB8888, little-endian) and fd carries height rows of pitch bytes.
-        width/height are 0 (and fd -1) when the region could not be captured.
-      </description>
-      <arg name="serial" type="uint"/>
-      <arg name="width" type="int"/>
-      <arg name="height" type="int"/>
-      <arg name="pitch" type="int"/>
-      <arg name="format" type="uint"/>
-      <arg name="fd" type="fd"/>
-    </event>
   </interface>
 
-  <interface name="serenity_toplevel" version="6">
+  <interface name="serenity_toplevel" version="1">
     <description summary="per-toplevel chrome control">
       Compositor-driven chrome for a single toplevel.
     </description>
 
-    <request name="set_icon">
-      <description summary="set the window's icon">
-        The client supplies the window's icon (its application icon), as
-        memory-mappable pixels, so the compositor can show it in the window
-        chrome and the Alt+Tab switcher (SerenityOS: Window::icon()). width 0
-        clears the icon. format is a wl_shm format value (0 = ARGB8888,
-        little-endian, i.e. B,G,R,A bytes). stride is the row size in bytes. The
-        compositor copies the pixels, so the client may close fd afterwards and
-        may reuse or free the memory.
-      </description>
-      <arg name="width" type="int"/>
-      <arg name="height" type="int"/>
-      <arg name="stride" type="int"/>
-      <arg name="format" type="uint"/>
-      <arg name="fd" type="fd"/>
-    </request>
-
     <request name="destroy" type="destructor">
       <description summary="destroy the chrome handle"/>
-    </request>
-
-    <request name="set_window_mode">
-      <description summary="set the window's mode in the modal chain">
-        The client's window mode (SerenityOS WindowMode): 0 modeless,
-        1 passive, 2 render-above (keep above the parent) and 3 blocking (a
-        modal dialog that preempts its modal chain). The compositor uses it to
-        block input to the windows behind a modal, to keep a transient above
-        its parent, and to refuse to minimize a blocking window. Sent once, when
-        the client creates the window.
-      </description>
-      <arg name="mode" type="uint"/>
     </request>
 
     <request name="set_launch_origin">
@@ -253,16 +195,26 @@
       <arg name="always_on_top" type="int"/>
     </request>
 
-    <request name="set_frameless" since="5">
-      <description summary="show or hide the server-side frame">
-        Ask the compositor to drop (frameless != 0) or restore the server-side
-        frame for this toplevel, mirroring SerenityOS Window::set_frameless().
-        A frameless window's content fills the whole window.
+    <event name="menubar_visibility">
+      <description summary="show or hide the window's menu bar">
+        Ask the client to show (visible != 0) or hide (visible == 0) the
+        window's menu bar. The client keeps the bar's own presence: it is only
+        drawn when the window actually has menus.
       </description>
-      <arg name="frameless" type="int"/>
-    </request>
+      <arg name="visible" type="int"/>
+    </event>
 
-    <request name="set_position" since="6">
+    <event name="position">
+      <description summary="the window's position on screen">
+        The compositor places the toplevel itself, so this tells the client
+        where the window actually is. The client keeps its screen-relative
+        coordinates (menus, popups, tooltips) consistent with it.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <request name="set_position">
       <description summary="move this toplevel to an absolute content position">
         Ask the compositor to move the toplevel so its content origin is at
         (x, y) in output coordinates. This is the arbitrary placement that
@@ -274,24 +226,5 @@
       <arg name="x" type="int"/>
       <arg name="y" type="int"/>
     </request>
-
-    <event name="menubar_visibility" since="1">
-      <description summary="show or hide the window's menu bar">
-        Ask the client to show (visible != 0) or hide (visible == 0) the
-        window's menu bar. The client keeps the bar's own presence: it is only
-        drawn when the window actually has menus.
-      </description>
-      <arg name="visible" type="int"/>
-    </event>
-
-    <event name="position" since="1">
-      <description summary="the window's position on screen">
-        The compositor places the toplevel itself, so this tells the client
-        where the window actually is. The client keeps its screen-relative
-        coordinates (menus, popups, tooltips) consistent with it.
-      </description>
-      <arg name="x" type="int"/>
-      <arg name="y" type="int"/>
-    </event>
   </interface>
 </protocol>

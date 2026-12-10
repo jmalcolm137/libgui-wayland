@@ -10,6 +10,7 @@
 #include <LibGfx/Bitmap.h>
 #include "Environment.h"
 #include "SerenityShell.h"
+#include "WaylandCapture.h"
 #include "WaylandDataDevice.h"
 #include "WaylandOutputs.h"
 #include "WaylandSeat.h"
@@ -22,8 +23,11 @@
 #include <wayland-client.h>
 
 #include "fractional-scale-v1-client-protocol.h"
+#include "ext-image-capture-source-v1-client-protocol.h"
+#include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-input-observation-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "xdg-dialog-v1-client-protocol.h"
 #include "pointer-warp-v1-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "xdg-toplevel-icon-v1-client-protocol.h"
@@ -68,6 +72,12 @@ void WaylandEvents::registry_global(void* data, wl_registry* registry, uint32_t 
         self.set_input_observation_manager(reinterpret_cast<ext_input_observation_manager_v1*>(wl_registry_bind(registry, name, &ext_input_observation_manager_v1_interface, 1)));
     else if (!strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name))
         self.set_toplevel_icon_manager(reinterpret_cast<xdg_toplevel_icon_manager_v1*>(wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1)));
+    else if (!strcmp(interface, xdg_wm_dialog_v1_interface.name))
+        self.set_dialog_manager(reinterpret_cast<xdg_wm_dialog_v1*>(wl_registry_bind(registry, name, &xdg_wm_dialog_v1_interface, 1)));
+    else if (!strcmp(interface, ext_output_image_capture_source_manager_v1_interface.name))
+        self.capture().set_source_manager(reinterpret_cast<ext_output_image_capture_source_manager_v1*>(wl_registry_bind(registry, name, &ext_output_image_capture_source_manager_v1_interface, 1)));
+    else if (!strcmp(interface, ext_image_copy_capture_manager_v1_interface.name))
+        self.capture().set_capture_manager(reinterpret_cast<ext_image_copy_capture_manager_v1*>(wl_registry_bind(registry, name, &ext_image_copy_capture_manager_v1_interface, 1)));
     else if (!strcmp(interface, zwp_primary_selection_device_manager_v1_interface.name))
         self.data_device().bind_primary(reinterpret_cast<zwp_primary_selection_device_manager_v1*>(wl_registry_bind(registry, name, &zwp_primary_selection_device_manager_v1_interface, 1)));
     else if (!strcmp(interface, wl_data_device_manager_interface.name)) {
@@ -82,7 +92,7 @@ void WaylandEvents::registry_global(void* data, wl_registry* registry, uint32_t 
     } else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name)) {
         self.set_layer_shell(reinterpret_cast<zwlr_layer_shell_v1*>(wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, min(version, 4u))));
     } else if (!strcmp(interface, serenity_window_manager_interface.name)) {
-        self.serenity_shell().bind(reinterpret_cast<serenity_window_manager*>(wl_registry_bind(registry, name, &serenity_window_manager_interface, min(version, 6u))));
+        self.serenity_shell().bind(reinterpret_cast<serenity_window_manager*>(wl_registry_bind(registry, name, &serenity_window_manager_interface, 1)));
     } else if (!strcmp(interface, zwp_text_input_manager_v3_interface.name)) {
         self.seat().set_text_input_manager(reinterpret_cast<zwp_text_input_manager_v3*>(wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, 1)));
     }
@@ -111,6 +121,7 @@ static xdg_wm_base_listener const s_wm_base_listener = {
 
 WaylandClient::WaylandClient()
     : m_serenity_shell(make<SerenityShell>(*this))
+    , m_capture(make<WaylandCapture>(*this))
     , m_outputs(make<WaylandOutputs>(*this))
     , m_data_device(make<WaylandDataDevice>(*this))
     , m_seat(make<WaylandSeat>(*this))

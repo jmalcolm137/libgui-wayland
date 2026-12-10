@@ -9,6 +9,7 @@
 #include "LibWM.h"
 #include "MenuController.h"
 #include "SerenityShell.h"
+#include "WaylandCapture.h"
 #include "WaylandClient.h"
 #include "WaylandSeat.h"
 #include "WaylandSeat.h"
@@ -406,7 +407,7 @@ void test_wayland_client_thread_safety()
                     c.serenity_shell().set_host_setting("mouse.acceleration"sv, "1.5"sv);
                     (void)c.serenity_shell().host_setting("mouse.acceleration"sv, "1.0"sv);
                     (void)c.serenity_shell().host_config();
-                    (void)c.serenity_shell().captured_bitmap();
+                    (void)c.capture().captured_bitmap();
                     (void)c.data_device().clipboard_mime_types();
                     (void)c.window_menubar_visible(1);
                     (void)c.seat().global_pointer_position();

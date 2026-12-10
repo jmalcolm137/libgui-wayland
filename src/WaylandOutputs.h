@@ -33,6 +33,7 @@ public:
     explicit WaylandOutputs(WaylandClient&);
 
     Gfx::IntSize screen_size() const;
+    wl_output* primary_output() const;
     int output_scale() const;
     int output_scale_v120() const;
     int client_scale() const;

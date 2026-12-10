@@ -48,6 +48,8 @@ struct wp_fractional_scale_v1;
 struct wp_viewporter;
 struct wp_viewport;
 struct xdg_popup;
+struct xdg_dialog_v1;
+struct xdg_wm_dialog_v1;
 struct xdg_toplevel_icon_manager_v1;
 struct xdg_toplevel_icon_v1;
 struct xdg_surface;
@@ -76,6 +78,7 @@ struct WaylandEvents;
 // independent copy sharing nothing with the original.
 RefPtr<Gfx::Bitmap> copy_for_other_thread(Gfx::Bitmap const*);
 HashMap<String, ByteBuffer> copy_for_other_thread(HashMap<String, ByteBuffer> const&);
+class WaylandCapture;
 class WaylandDataDevice;
 class WaylandOutputs;
 class WaylandSeat;
@@ -301,6 +304,7 @@ public:
     // The serenity-window protocol: desktop-owned settings, wallpaper, capture,
     // and compositor-driven window chrome. Inert on compositors without it.
     SerenityShell& serenity_shell() { return *m_serenity_shell; }
+    WaylandCapture& capture() { return *m_capture; }
 
     // GUI::DisplayLink. SerenityOS drives it from the window server's frame loop;
     // here it is paced by a window surface's frame callbacks: the callback runs
@@ -316,6 +320,7 @@ private:
     // The C listeners' entry points; a friend so the handlers below stay private.
     friend struct WaylandEvents;
     friend class SerenityShell;
+    friend class WaylandCapture;
     friend class WaylandDataDevice;
     friend class WaylandOutputs;
     friend class WaylandSeat;
@@ -357,6 +362,11 @@ private:
     {
         MutexLocker locker(m_mutex);
         m_toplevel_icon_manager = manager;
+    }
+    void set_dialog_manager(xdg_wm_dialog_v1* manager)
+    {
+        MutexLocker locker(m_mutex);
+        m_dialog_manager = manager;
     }
     void set_input_observation_manager(ext_input_observation_manager_v1* manager)
     {
@@ -429,6 +439,7 @@ private:
         wl_surface* surface { nullptr };
         xdg_surface* xdg_surface_object { nullptr };
         xdg_toplevel* toplevel { nullptr };
+        xdg_dialog_v1* dialog { nullptr };
         zxdg_toplevel_decoration_v1* decoration { nullptr };
         serenity_toplevel* chrome { nullptr };
         // Set for layer-surface windows (the Taskbar, the Desktop, applets):
@@ -609,11 +620,13 @@ private:
     bool m_activation_token_used { false };
     ext_input_observation_manager_v1* m_input_observation_manager { nullptr };
     xdg_toplevel_icon_manager_v1* m_toplevel_icon_manager { nullptr };
+    xdg_wm_dialog_v1* m_dialog_manager { nullptr };
     RefPtr<Core::Notifier> m_notifier;
 
     DisplayLinkState m_display_link;
 
     NonnullOwnPtr<SerenityShell> m_serenity_shell;
+    NonnullOwnPtr<WaylandCapture> m_capture;
     NonnullOwnPtr<WaylandOutputs> m_outputs;
     NonnullOwnPtr<WaylandDataDevice> m_data_device;
     NonnullOwnPtr<WaylandSeat> m_seat;

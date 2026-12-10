@@ -21,6 +21,7 @@
 #include <LibGfx/SystemTheme.h>
 #include <LibGUI/Window.h>
 #include <WindowServer/ResizeDirection.h>
+#include <WindowServer/WindowMode.h>
 #include <WindowServer/WindowType.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,6 +33,7 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "pointer-warp-v1-client-protocol.h"
+#include "xdg-dialog-v1-client-protocol.h"
 #include "xdg-toplevel-icon-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-client-protocol.h"
@@ -803,10 +805,14 @@ void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position
             wp_fractional_scale_v1_add_listener(window_surface->fractional_scale, &s_fractional_scale_listener, this);
     }
 
-    // Let the compositor drive this window's chrome (the menu bar).
-    window_surface->chrome = m_serenity_shell->create_toplevel(surface, window_mode, launch_origin);
-    if (frameless)
-        m_serenity_shell->set_frameless(window_surface->chrome, true);
+    // Let the compositor drive this window's chrome (the menu bar, launch origin, position).
+    window_surface->chrome = m_serenity_shell->create_toplevel(surface, launch_origin);
+    // Modal dialog hint via standard xdg-dialog-v1.
+    if (m_dialog_manager && window_mode == static_cast<i32>(WindowServer::WindowMode::Blocking)) {
+        window_surface->dialog = xdg_wm_dialog_v1_get_xdg_dialog(m_dialog_manager, toplevel);
+        if (window_surface->dialog)
+            xdg_dialog_v1_set_modal(window_surface->dialog);
+    }
     // The app placed this frameless window before show() (a speech bubble
     // above CatDog, for example). Send the origin now: it arrives before the
     // first commit, so SerenityDE can use it instead of cascading the window.
@@ -820,12 +826,14 @@ void WaylandClient::create_toplevel_window(i32 window_id, Gfx::IntPoint position
         xdg_toplevel_set_max_size(toplevel, size.width(), h);
     }
 
-    // Ask the compositor to draw server-side decorations (titlebar, buttons,
-    // and therefore a draggable frame) unless client-side decorations are forced.
+    // Ask the compositor for server-side decorations for normal windows, or
+    // client-side (no compositor frame) for frameless windows.
     if (m_decoration_manager && !force_csd) {
         auto* decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(m_decoration_manager, toplevel);
         zxdg_toplevel_decoration_v1_add_listener(decoration, &s_decoration_listener, this);
-        zxdg_toplevel_decoration_v1_set_mode(decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        zxdg_toplevel_decoration_v1_set_mode(decoration,
+            frameless ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                      : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         window_surface->decoration = decoration;
     }
 
@@ -868,6 +876,8 @@ void WaylandClient::destroy_window(i32 window_id)
         if (window_surface.xdg_icon_buffer)
             wl_buffer_destroy(window_surface.xdg_icon_buffer);
         m_serenity_shell->destroy_toplevel(window_surface.chrome);
+        if (window_surface.dialog)
+            xdg_dialog_v1_destroy(window_surface.dialog);
         if (window_surface.decoration)
             zxdg_toplevel_decoration_v1_destroy(window_surface.decoration);
         if (window_surface.toplevel)
@@ -1071,7 +1081,12 @@ void WaylandClient::set_frameless(i32 window_id, bool frameless)
         window_surface->use_csd = !frameless && (!m_decoration_manager || force_csd);
         window_surface->csd_dirty = true;
         window_surface->composed_valid = false;
-        m_serenity_shell->set_frameless(window_surface->chrome, frameless);
+        if (window_surface->decoration) {
+            zxdg_toplevel_decoration_v1_set_mode(window_surface->decoration,
+                frameless ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                          : ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+            wl_display_flush(m_display);
+        }
     }
 }
 
@@ -1248,15 +1263,9 @@ void WaylandClient::set_window_icon_bitmap(i32 window_id, Gfx::ShareableBitmap c
         window_surface->icon_bitmap = icon.is_valid() ? copy_for_other_thread(icon.bitmap()) : nullptr;
         window_surface->csd_dirty = true;
     }
-    // The standard protocol reaches taskbars and window switchers on any
-    // compositor that implements it; serenity-window is the older desktop's
-    // route and the fallback.
-    if (!publish_xdg_toplevel_icon(*window_surface, window_surface->icon_bitmap.ptr())) {
-        // Older SerenityDE compositors only have serenity-window; anything else
-        // gets no icon, as before.
-        trace("LibWM/Wayland: no xdg-toplevel-icon manager; window {} icon via serenity-window", window_id);
-        m_serenity_shell->set_icon(window_surface->chrome, window_surface->icon_bitmap.ptr());
-    }
+    // Publish the window icon via standard xdg-toplevel-icon-v1.
+    if (!publish_xdg_toplevel_icon(*window_surface, window_surface->icon_bitmap.ptr()))
+        trace("LibWM/Wayland: no xdg-toplevel-icon manager; window {} icon not sent", window_id);
 }
 
 void WaylandClient::set_global_cursor_position(Gfx::IntPoint position)
