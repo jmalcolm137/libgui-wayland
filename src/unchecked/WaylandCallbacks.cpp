@@ -14,6 +14,7 @@
 
 #include "unchecked/WaylandApi.h"
 
+#include "Environment.h"
 #include "WaylandClient.h"
 #include "WaylandEvents.h"
 
