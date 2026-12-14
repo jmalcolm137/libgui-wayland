@@ -35,15 +35,15 @@ libwm_default_stub(FileSystemAccessServer FileSystemAccessServer)
 add_custom_target(libwm_default_stubs DEPENDS ${LIBWM_STUB_OUTPUTS})
 
 add_library(LibWM SHARED
-    ClipboardServerConnection.cpp
-    ConfigServerConnection.cpp
-    DesktopSettings.cpp
-    Environment.cpp
-    FileSystemAccessServerConnection.cpp
-    LaunchServerConnection.cpp
-    LibWM.cpp
-    MenuController.cpp
-    ScreenshotPortal.cpp
+    unchecked/ClipboardServerConnection.cpp
+    unchecked/ConfigServerConnection.cpp
+    unchecked/DesktopSettings.cpp
+    unchecked/Environment.cpp
+    unchecked/FileSystemAccessServerConnection.cpp
+    unchecked/LaunchServerConnection.cpp
+    unchecked/LibWM.cpp
+    unchecked/MenuController.cpp
+    unchecked/ScreenshotPortal.cpp
     unchecked/SerenityShell.cpp
     unchecked/WaylandCallbacks.cpp
     unchecked/WaylandActivation.cpp
@@ -55,8 +55,8 @@ add_library(LibWM SHARED
     unchecked/WaylandPopup.cpp
     unchecked/WaylandSeat.cpp
     unchecked/WaylandSurface.cpp
-    WindowServerConnection.cpp
-    WindowServerSettings.cpp
+    unchecked/WindowServerConnection.cpp
+    unchecked/WindowServerSettings.cpp
     "${SERENITY_PROJECT_ROOT}/Userland/Services/ImageDecoder/ConnectionFromClient.cpp"
 )
 

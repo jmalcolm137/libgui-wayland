@@ -1,0 +1,36 @@
+diff --git a/AK/InsertionSort.h b/AK/InsertionSort.h
+index d9abb1fd45..5aedd1b95f 100644
+--- a/AK/InsertionSort.h
++++ b/AK/InsertionSort.h
+@@ -13,7 +13,7 @@ namespace AK {
+ 
+ // Standard Insertion Sort, with `end` inclusive!
+ template<typename Collection, typename Comparator, typename T = decltype(declval<Collection>()[declval<int>()])>
+-void insertion_sort(Collection& col, ssize_t start, ssize_t end, Comparator comparator)
++void insertion_sort(Collection& col, ssize_t start, ssize_t end, [[clang::noescape]] Comparator comparator)
+ requires(Indexable<Collection, T>)
+ {
+     for (ssize_t i = start + 1; i <= end; ++i) {
+@@ -23,7 +23,7 @@ requires(Indexable<Collection, T>)
+ }
+ 
+ template<typename Collection, typename Comparator, typename T = decltype(declval<Collection>()[declval<int>()])>
+-void insertion_sort(Collection& collection, Comparator comparator)
++void insertion_sort(Collection& collection, [[clang::noescape]] Comparator comparator)
+ requires(Indexable<Collection, T>)
+ {
+     if (collection.size() == 0)
+diff --git a/AK/StringView.h b/AK/StringView.h
+index 70f5597c1b..58ce67325e 100644
+--- a/AK/StringView.h
++++ b/AK/StringView.h
+@@ -420,6 +420,9 @@ struct CaseInsensitiveASCIIStringViewTraits : public Traits<StringView> {
+ 
+ }
+ 
++#if defined(__SAFE_CXX__)
++__unsafe
++#endif
+ [[nodiscard]] ALWAYS_INLINE consteval AK::StringView operator""sv(char const* cstring, size_t length)
+ {
+     return AK::StringView(cstring, length);
