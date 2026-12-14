@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "SerenityShell.h"
+#include "unchecked/SerenityShell.h"
 #include "Environment.h"
-#include "WaylandClient.h"
+#include "unchecked/WaylandClient.h"
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>

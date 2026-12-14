@@ -23,8 +23,8 @@
 #include "DesktopSettings.h"
 #include "MainThreadInvoker.h"
 #include "MenuController.h"
-#include "SerenityShell.h"
-#include "WaylandClient.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandClient.h"
 #include "WindowServerDefaultStub.h"
 
 namespace LibWM {

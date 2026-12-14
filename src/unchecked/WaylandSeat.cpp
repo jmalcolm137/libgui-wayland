@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "WaylandSeat.h"
-#include "WaylandClient.h"
-#include "SerenityShell.h"
+#include "unchecked/WaylandSeat.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/SerenityShell.h"
 #include <LibCore/Timer.h>
 #include <AK/Time.h>
 #include "WaylandDataDevice.h"

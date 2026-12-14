@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "WaylandClient.h"
+#include "unchecked/WaylandClient.h"
 #include "WaylandGeometry.h"
-#include "WaylandEvents.h"
-#include "SerenityShell.h"
-#include "WaylandOutputs.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandEvents.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandOutputs.h"
+#include "unchecked/WaylandSeat.h"
 #include "Environment.h"
 #include <AK/Assertions.h>
 #include <LibCore/Process.h>

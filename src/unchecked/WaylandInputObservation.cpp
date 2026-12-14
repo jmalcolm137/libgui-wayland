@@ -19,9 +19,9 @@
 // are signed 16:16 fixed point, as the draft specifies.
 
 #include "Environment.h"
-#include "WaylandClient.h"
-#include "WaylandEvents.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandEvents.h"
+#include "unchecked/WaylandSeat.h"
 #include "unchecked/WaylandApi.h"
 
 namespace LibWM {

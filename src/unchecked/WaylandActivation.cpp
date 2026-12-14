@@ -15,9 +15,9 @@
 // launcher-spawned window.
 
 #include "Environment.h"
-#include "WaylandClient.h"
-#include "WaylandEvents.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandEvents.h"
+#include "unchecked/WaylandSeat.h"
 #include "unchecked/WaylandApi.h"
 #include <stdlib.h>
 

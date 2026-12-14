@@ -6,10 +6,10 @@
 
 #include "WindowServerConnection.h"
 #include "Environment.h"
-#include "SerenityShell.h"
-#include "WaylandClient.h"
-#include "WaylandSeat.h"
-#include "WaylandOutputs.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandSeat.h"
+#include "unchecked/WaylandOutputs.h"
 #include <AK/LexicalPath.h>
 #include <AK/QuickSort.h>
 #include <LibCore/AnonymousBuffer.h>

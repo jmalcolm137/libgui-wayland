@@ -44,17 +44,17 @@ add_library(LibWM SHARED
     LibWM.cpp
     MenuController.cpp
     ScreenshotPortal.cpp
-    SerenityShell.cpp
+    unchecked/SerenityShell.cpp
     unchecked/WaylandCallbacks.cpp
-    WaylandActivation.cpp
-    WaylandCapture.cpp
-    WaylandClient.cpp
-    WaylandDataDevice.cpp
-    WaylandInputObservation.cpp
-    WaylandOutputs.cpp
-    WaylandPopup.cpp
-    WaylandSeat.cpp
-    WaylandSurface.cpp
+    unchecked/WaylandActivation.cpp
+    unchecked/WaylandCapture.cpp
+    unchecked/WaylandClient.cpp
+    unchecked/WaylandDataDevice.cpp
+    unchecked/WaylandInputObservation.cpp
+    unchecked/WaylandOutputs.cpp
+    unchecked/WaylandPopup.cpp
+    unchecked/WaylandSeat.cpp
+    unchecked/WaylandSurface.cpp
     WindowServerConnection.cpp
     WindowServerSettings.cpp
     "${SERENITY_PROJECT_ROOT}/Userland/Services/ImageDecoder/ConnectionFromClient.cpp"

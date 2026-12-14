@@ -6,8 +6,8 @@
 
 #include "WaylandDataDevice.h"
 #include "Environment.h"
-#include "WaylandClient.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandSeat.h"
 #include "unchecked/WaylandApi.h"
 #include <AK/ByteBuffer.h>
 #include <AK/Time.h>

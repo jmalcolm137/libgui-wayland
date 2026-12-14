@@ -5,8 +5,8 @@
  */
 
 #include "MenuController.h"
-#include "WaylandClient.h"
-#include "WaylandOutputs.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandOutputs.h"
 #include <AK/CharacterTypes.h>
 #include <AK/NonnullOwnPtr.h>
 #include <Kernel/API/KeyCode.h>

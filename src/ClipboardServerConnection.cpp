@@ -6,7 +6,7 @@
 
 #include "ClipboardServerConnection.h"
 #include "MainThreadInvoker.h"
-#include "WaylandClient.h"
+#include "unchecked/WaylandClient.h"
 #include "WaylandDataDevice.h"
 #include <AK/Optional.h>
 #include <LibGfx/Bitmap.h>

@@ -5,8 +5,8 @@
  */
 
 #include "LibWM.h"
-#include "WaylandClient.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandSeat.h"
 #include <AK/StringBuilder.h>
 #include <LibCore/MimeData.h>
 #include <LibCore/Timer.h>

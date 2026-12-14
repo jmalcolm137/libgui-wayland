@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "WaylandClient.h"
-#include "WaylandEvents.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandEvents.h"
 #include <LibGfx/Painter.h>
 #include "Environment.h"
-#include "SerenityShell.h"
-#include "WaylandOutputs.h"
-#include "WaylandSeat.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandOutputs.h"
+#include "unchecked/WaylandSeat.h"
 #include <LibGfx/Bitmap.h>
 #include <string.h>
 #include "unchecked/WaylandApi.h"

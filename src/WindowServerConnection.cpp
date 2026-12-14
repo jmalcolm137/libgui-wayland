@@ -7,12 +7,12 @@
 #include "WindowServerConnection.h"
 #include "Environment.h"
 #include "ScreenshotPortal.h"
-#include "SerenityShell.h"
-#include "WaylandCapture.h"
-#include "WaylandClient.h"
-#include "WaylandSeat.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandCapture.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandSeat.h"
 #include "WaylandDataDevice.h"
-#include "WaylandOutputs.h"
+#include "unchecked/WaylandOutputs.h"
 #include <LibCore/AnonymousBuffer.h>
 #include <LibGfx/Font/FontDatabase.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>

@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "WaylandOutputs.h"
-#include "WaylandClient.h"
+#include "unchecked/WaylandOutputs.h"
+#include "unchecked/WaylandClient.h"
 #include "unchecked/WaylandApi.h"
 
 

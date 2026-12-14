@@ -4,16 +4,16 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include "WaylandClient.h"
-#include "WaylandEvents.h"
+#include "unchecked/WaylandClient.h"
+#include "unchecked/WaylandEvents.h"
 #include <AK/Time.h>
 #include <LibGfx/Bitmap.h>
 #include "Environment.h"
-#include "SerenityShell.h"
-#include "WaylandCapture.h"
+#include "unchecked/SerenityShell.h"
+#include "unchecked/WaylandCapture.h"
 #include "WaylandDataDevice.h"
-#include "WaylandOutputs.h"
-#include "WaylandSeat.h"
+#include "unchecked/WaylandOutputs.h"
+#include "unchecked/WaylandSeat.h"
 #include <LibCore/EventLoop.h>
 #include <LibCore/Notifier.h>
 #include <errno.h>

@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "WaylandClient.h"
+#include "unchecked/WaylandClient.h"
 #include <AK/ByteString.h>
 #include <AK/Function.h>
 #include <AK/HashMap.h>
