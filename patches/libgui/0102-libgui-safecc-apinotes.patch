@@ -1,0 +1,64 @@
+diff --git a/AK/APINotes.apinotes b/AK/APINotes.apinotes
+new file mode 100644
+index 0000000000..9b88153938
+--- /dev/null
++++ b/AK/APINotes.apinotes
+@@ -0,0 +1,36 @@
++Name: AK
++Namespaces:
++  - Name: AK
++    Tags:
++      - Name: StringView
++        SafeCXXKind: view
++      - Name: Span
++        SafeCXXKind: view
++      - Name: ReadonlyBytes
++        SafeCXXKind: view
++      - Name: Bytes
++        SafeCXXKind: view
++      - Name: ByteString
++        SafeCXXKind: owner
++      - Name: String
++        SafeCXXKind: owner
++      - Name: Vector
++        SafeCXXKind: owner
++      - Name: HashMap
++        SafeCXXKind: owner
++      - Name: Optional
++        SafeCXXKind: owner
++      - Name: OwnPtr
++        SafeCXXKind: owner
++      - Name: NonnullOwnPtr
++        SafeCXXKind: owner
++      - Name: RefPtr
++        SafeCXXKind: owner
++      - Name: NonnullRefPtr
++        SafeCXXKind: owner
++      - Name: ErrorOr
++        SafeCXXKind: owner
++      - Name: Function
++        SafeCXXKind: owner
++      - Name: Variant
++        SafeCXXKind: owner
+diff --git a/Userland/Libraries/LibGfx/APINotes.apinotes b/Userland/Libraries/LibGfx/APINotes.apinotes
+new file mode 100644
+index 0000000000..1156599df1
+--- /dev/null
++++ b/Userland/Libraries/LibGfx/APINotes.apinotes
+@@ -0,0 +1,16 @@
++Name: Gfx
++Namespaces:
++  - Name: Gfx
++    Tags:
++      - Name: Point
++        SafeCXXKind: owner
++      - Name: Rect
++        SafeCXXKind: owner
++      - Name: Size
++        SafeCXXKind: owner
++      - Name: FloatPoint
++        SafeCXXKind: owner
++      - Name: FloatRect
++        SafeCXXKind: owner
++      - Name: FloatSize
++        SafeCXXKind: owner
