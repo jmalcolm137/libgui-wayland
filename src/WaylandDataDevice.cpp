@@ -8,14 +8,13 @@
 #include "Environment.h"
 #include "WaylandClient.h"
 #include "WaylandSeat.h"
-#include "primary-selection-unstable-v1-client-protocol.h"
+#include "unchecked/WaylandApi.h"
 #include <AK/ByteBuffer.h>
 #include <AK/Time.h>
 #include <errno.h>
 #include <poll.h>
 #include <string.h>
 #include <unistd.h>
-#include <wayland-client.h>
 
 namespace LibWM {
 

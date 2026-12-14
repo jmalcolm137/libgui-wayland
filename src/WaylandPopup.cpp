@@ -13,10 +13,8 @@
 #include "WaylandSeat.h"
 #include <LibGfx/Bitmap.h>
 #include <string.h>
-#include <wayland-client.h>
+#include "unchecked/WaylandApi.h"
 
-#include "wlr-layer-shell-unstable-v1-client-protocol.h"
-#include "xdg-shell-client-protocol.h"
 
 namespace LibWM {
 
@@ -52,18 +50,6 @@ void WaylandEvents::popup_xdg_surface_configure(void* data, xdg_surface* surface
 static xdg_surface_listener const s_popup_xdg_surface_listener = {
     .configure = WaylandEvents::popup_xdg_surface_configure,
 };
-
-void WaylandEvents::popup_configure(void*, xdg_popup*, int32_t x, int32_t y, int32_t width, int32_t height)
-{
-    trace("LibWM/Wayland: popup configure at {},{} size {}x{}", x, y, width, height);
-}
-
-void WaylandEvents::popup_done(void* data, xdg_popup* popup)
-{
-    static_cast<WaylandClient*>(data)->on_popup_done(popup);
-}
-
-void WaylandEvents::popup_repositioned(void*, xdg_popup*, uint32_t) { }
 
 static xdg_popup_listener const s_popup_listener = {
     .configure = WaylandEvents::popup_configure,

@@ -20,24 +20,8 @@
 #include <poll.h>
 #include <string.h>
 #include <unistd.h>
-#include <wayland-client.h>
+#include "unchecked/WaylandApi.h"
 
-#include "fractional-scale-v1-client-protocol.h"
-#include "ext-image-capture-source-v1-client-protocol.h"
-#include "ext-image-copy-capture-v1-client-protocol.h"
-#include "ext-input-observation-v1-client-protocol.h"
-#include "xdg-activation-v1-client-protocol.h"
-#include "xdg-dialog-v1-client-protocol.h"
-#include "pointer-warp-v1-client-protocol.h"
-#include "primary-selection-unstable-v1-client-protocol.h"
-#include "xdg-toplevel-icon-v1-client-protocol.h"
-#include "serenity-window-client-protocol.h"
-#include "text-input-unstable-v3-client-protocol.h"
-#include "viewporter-client-protocol.h"
-#include "wlr-layer-shell-unstable-v1-client-protocol.h"
-#include "xdg-decoration-client-protocol.h"
-#include "xdg-output-client-protocol.h"
-#include "xdg-shell-client-protocol.h"
 
 namespace LibWM {
 

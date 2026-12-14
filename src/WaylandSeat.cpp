@@ -16,16 +16,12 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/CursorParams.h>
 #include <LibGfx/StandardCursor.h>
-#include <linux/input-event-codes.h>
+#include "unchecked/WaylandApi.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <wayland-client.h>
-#include <xkbcommon/xkbcommon.h>
 
-#include "text-input-unstable-v3-client-protocol.h"
-#include "xdg-shell-client-protocol.h"
 
 namespace LibWM {
 

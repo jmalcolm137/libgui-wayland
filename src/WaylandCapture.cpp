@@ -9,10 +9,8 @@
 #include "WaylandClient.h"
 #include "WaylandOutputs.h"
 #include <string.h>
-#include <wayland-client.h>
+#include "unchecked/WaylandApi.h"
 
-#include "ext-image-capture-source-v1-client-protocol.h"
-#include "ext-image-copy-capture-v1-client-protocol.h"
 
 namespace LibWM {
 

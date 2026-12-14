@@ -10,9 +10,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <wayland-client.h>
+#include "unchecked/WaylandApi.h"
 
-#include "serenity-window-client-protocol.h"
 
 namespace LibWM {
 

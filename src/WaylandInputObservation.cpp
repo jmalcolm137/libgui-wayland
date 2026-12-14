@@ -22,7 +22,7 @@
 #include "WaylandClient.h"
 #include "WaylandEvents.h"
 #include "WaylandSeat.h"
-#include "ext-input-observation-v1-client-protocol.h"
+#include "unchecked/WaylandApi.h"
 
 namespace LibWM {
 

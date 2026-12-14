@@ -6,9 +6,8 @@
 
 #include "WaylandOutputs.h"
 #include "WaylandClient.h"
-#include <wayland-client.h>
+#include "unchecked/WaylandApi.h"
 
-#include "xdg-output-client-protocol.h"
 
 namespace LibWM {
 

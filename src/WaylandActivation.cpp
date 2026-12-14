@@ -18,7 +18,7 @@
 #include "WaylandClient.h"
 #include "WaylandEvents.h"
 #include "WaylandSeat.h"
-#include "xdg-activation-v1-client-protocol.h"
+#include "unchecked/WaylandApi.h"
 #include <stdlib.h>
 
 namespace LibWM {

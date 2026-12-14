@@ -45,6 +45,7 @@ add_library(LibWM SHARED
     MenuController.cpp
     ScreenshotPortal.cpp
     SerenityShell.cpp
+    unchecked/WaylandCallbacks.cpp
     WaylandActivation.cpp
     WaylandCapture.cpp
     WaylandClient.cpp
