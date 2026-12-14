@@ -18,7 +18,12 @@ memory-safety checks:
 
 ```sh
 ../serenity-desktop-environment/scripts/check-safecc.sh
+../serenity-desktop-environment/scripts/check-safecc.sh --scope sde
 ```
+
+In `--scope sde`, both checked **headers** and checked **functions** outside
+`src/unchecked/` must pass `safecc` cleanly with zero safety diagnostics and
+zero allowlist refusals.
 
 The released APK templates build with the distribution's normal clang/LLVM.
 safecc is not a build or runtime dependency, and no shipped binary is built
