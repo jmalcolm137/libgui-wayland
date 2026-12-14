@@ -23,3 +23,10 @@ memory-safety checks:
 The released APK templates build with the distribution's normal clang/LLVM.
 safecc is not a build or runtime dependency, and no shipped binary is built
 with `-fsafe-cxx`.
+
+## R3: AK and the SerenityOS libraries, not `std::`
+
+safecc's suggested fixes often use the C++ standard library. In this project,
+use AK and the SerenityOS libraries instead (`Vector`, `ByteString`, `Span`,
+`Optional`, `OwnPtr`, `ErrorOr`, …) and keep the safety property the
+suggestion was about. The full rule is in the SDE repository's `AGENTS.md`.
