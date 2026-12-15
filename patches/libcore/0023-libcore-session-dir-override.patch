@@ -10,7 +10,7 @@ index 6ec367c3..8b988276 100644
  
  #ifdef AK_OS_SERENITY
  #    include <LibSystem/syscall.h>
-@@ -37,6 +38,12 @@ ErrorOr<void> logout(Optional<pid_t> force_sid)
+@@ -37,6 +38,18 @@ ErrorOr<void> logout(Optional<pid_t> force_sid)
  ErrorOr<ByteString> parse_path_with_sid(StringView general_path, Optional<pid_t> force_sid)
  {
      if (general_path.contains("%sid"sv)) {
@@ -20,6 +20,31 @@ index 6ec367c3..8b988276 100644
 +        // no such override.
 +        if (auto const* session_dir = getenv("LIBWM_SESSION_DIR"); session_dir && *session_dir)
 +            return general_path.replace("/tmp/session/%sid"sv, ByteString(session_dir), ReplaceMode::All);
++        // On the host, root_session_id() has no meaning and used to return 0,
++        // making every session share /tmp/session/0. Prefer the user's private
++        // runtime directory when the caller provided one.
++        if (auto const* runtime_dir = getenv("XDG_RUNTIME_DIR"); runtime_dir && *runtime_dir) {
++            auto session_dir = ByteString::formatted("{}/sde-session", runtime_dir);
++            return general_path.replace("/tmp/session/%sid"sv, session_dir, ReplaceMode::All);
++        }
          pid_t sid = TRY(root_session_id(force_sid));
          return general_path.replace("%sid"sv, ByteString::number(sid), ReplaceMode::All);
      }
+@@ -45,9 +74,14 @@ ErrorOr<ByteString> parse_path_with_sid(StringView general_path, Optional<pid_t>
+ 
+ ErrorOr<void> create_session_temporary_directory_if_needed(uid_t uid, gid_t gid, Optional<pid_t> force_sid)
+ {
+-    pid_t sid = TRY(root_session_id(force_sid));
+-    auto const temporary_directory = ByteString::formatted("/tmp/session/{}", sid);
+-    auto directory = TRY(Core::Directory::create(temporary_directory, Core::Directory::CreateDirectories::Yes));
++    ByteString temporary_directory;
++    if (auto const* runtime_dir = getenv("XDG_RUNTIME_DIR"); runtime_dir && *runtime_dir)
++        temporary_directory = ByteString::formatted("{}/sde-session", runtime_dir);
++    else {
++        pid_t sid = TRY(root_session_id(force_sid));
++        temporary_directory = ByteString::formatted("/tmp/session/{}", sid);
++    }
++    auto directory = TRY(Core::Directory::create(temporary_directory, Core::Directory::CreateDirectories::Yes, 0700));
+     TRY(directory.chown(uid, gid));
+     return {};
+ }
