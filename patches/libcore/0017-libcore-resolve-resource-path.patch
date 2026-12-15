@@ -84,10 +84,11 @@ diff --git a/Userland/Libraries/LibCore/System.h b/Userland/Libraries/LibCore/Sy
 index d5d616c1..dc13c1fe 100644
 --- a/Userland/Libraries/LibCore/System.h
 +++ b/Userland/Libraries/LibCore/System.h
-@@ -128,6 +133,12 @@ ErrorOr<void> munmap(void* address, size_t);
+@@ -134,8 +139,14 @@ ErrorOr<void> munmap(void* address, size_t);
  ErrorOr<int> anon_create(size_t size, int options);
  ErrorOr<int> open(StringView path, int options, mode_t mode = 0);
  ErrorOr<int> openat(int fd, StringView path, int options, mode_t mode = 0);
+ ErrorOr<DIR*> fdopendir(int fd);
 +
 +// libgui-wayland: on the host build the Serenity resource root is relocated with
 +// SERENITY_RES_ROOT, so absolute "/res/..." paths must be rewritten before they
@@ -95,5 +96,6 @@ index d5d616c1..dc13c1fe 100644
 +// On SerenityOS it is the identity.
 +ByteString resolve_resource_path(StringView path);
  ErrorOr<void> close(int fd);
+ ErrorOr<void> truncate(StringView path, off_t length);
  ErrorOr<void> ftruncate(int fd, off_t length);
  ErrorOr<void> fsync(int fd);
