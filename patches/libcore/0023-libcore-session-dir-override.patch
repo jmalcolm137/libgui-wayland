@@ -10,7 +10,7 @@ index 6ec367c3..8b988276 100644
  
  #ifdef AK_OS_SERENITY
  #    include <LibSystem/syscall.h>
-@@ -37,6 +38,18 @@ ErrorOr<void> logout(Optional<pid_t> force_sid)
+@@ -37,6 +38,19 @@ ErrorOr<void> logout(Optional<pid_t> force_sid)
  ErrorOr<ByteString> parse_path_with_sid(StringView general_path, Optional<pid_t> force_sid)
  {
      if (general_path.contains("%sid"sv)) {
