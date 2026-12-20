@@ -745,7 +745,7 @@ new file mode 100644
 +int sd_bus_message_read(sd_bus_message*, char const*, ...);
 +char const* sd_bus_message_get_path(sd_bus_message*);
 +int sd_bus_reply_method_return(sd_bus_message*, char const*, ...);
-+int sd_bus_reply_method_errorf(sd_bus_message*, char const*, char const*, ...);
++int sd_bus_reply_method_errorf(sd_bus_message*, char const*, char const*, ...) __attribute__((format(printf, 3, 4)));
 +int sd_bus_send(sd_bus*, sd_bus_message*, uint64_t*);
 +void sd_bus_message_unref(sd_bus_message*);
 diff --git a/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.cpp b/Userland/Libraries/LibAccessibility/Linux/SdBusCompat.cpp
